@@ -96,3 +96,7 @@ LogiFlow CRM/frontend/dist/
 
 # Docker volumes
 LogiFlow CRM/docker/mysql/data/
+
+# Segredos de ambiente e backups (manter apenas *.example)
+LogiFlow CRM/backend/.env.docker
+*.bak
