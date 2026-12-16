@@ -309,15 +309,18 @@ async def listar_veiculos(
 
 @router.get("/disponiveis")
 async def listar_veiculos_disponiveis(
+    request: Request,
     tipo: Optional[TipoVeiculo] = None,
     capacidade_minima_kg: Optional[float] = None
 ):
-    """Lista veículos disponíveis para viagem"""
+    """Lista veículos disponíveis para viagem (somente do tenant atual)"""
     try:
+        tenant_id = get_current_tenant_id(request)
         veiculos = [
             v for v in veiculos_db.values()
             if v["status"] == StatusVeiculo.ATIVO.value
             and v.get("disponibilidade") == DisponibilidadeVeiculo.DISPONIVEL.value
+            and v.get("tenant_id") == tenant_id
         ]
         
         if tipo:
@@ -338,6 +341,7 @@ async def listar_veiculos_disponiveis(
 
 @router.get("/manutencao-pendente")
 async def listar_manutencao_pendente(
+    request: Request,
     dias: int = Query(30, ge=1, le=180)
 ):
     """Lista veículos com manutenção pendente ou próxima"""
@@ -345,10 +349,13 @@ async def listar_manutencao_pendente(
         data_limite = date.today() + timedelta(days=dias)
         alertas = []
         
+        tenant_id = get_current_tenant_id(request)
         for v in veiculos_db.values():
             if v["status"] != StatusVeiculo.ATIVO.value:
                 continue
-            
+            if v.get("tenant_id") != tenant_id:
+                continue
+
             # Verificar última manutenção
             manutencoes = manutencoes_db.get(v["id"], [])
             for m in manutencoes:
@@ -393,6 +400,7 @@ async def listar_manutencao_pendente(
 
 @router.get("/documentos-vencendo")
 async def listar_documentos_vencendo(
+    request: Request,
     dias: int = Query(30, ge=1, le=180)
 ):
     """Lista veículos com documentos vencendo"""
@@ -400,7 +408,10 @@ async def listar_documentos_vencendo(
         data_limite = date.today() + timedelta(days=dias)
         alertas = []
         
+        tenant_id = get_current_tenant_id(request)
         for v in veiculos_db.values():
+            if v.get("tenant_id") != tenant_id:
+                continue
             if v["status"] != StatusVeiculo.ATIVO.value:
                 continue
             
@@ -443,10 +454,11 @@ async def listar_documentos_vencendo(
 
 
 @router.get("/estatisticas")
-async def estatisticas_veiculos():
-    """Estatísticas da frota"""
+async def estatisticas_veiculos(request: Request):
+    """Estatísticas da frota (somente do tenant atual)"""
     try:
-        veiculos = list(veiculos_db.values())
+        tenant_id = get_current_tenant_id(request)
+        veiculos = [v for v in veiculos_db.values() if v.get("tenant_id") == tenant_id]
         
         total = len(veiculos)
         por_status = {}
@@ -701,13 +713,14 @@ async def atualizar_disponibilidade_veiculo(
 @router.post("/{veiculo_id}/manutencao")
 async def registrar_manutencao(
     veiculo_id: str,
-    request: RegistrarManutencaoRequest
+    request: RegistrarManutencaoRequest,
+    http_request: Request
 ):
     """Registra manutenção realizada"""
     try:
-        if veiculo_id not in veiculos_db:
+        if veiculo_id not in veiculos_db or veiculos_db[veiculo_id].get("tenant_id") != get_current_tenant_id(http_request):
             raise HTTPException(status_code=404, detail="Veículo não encontrado")
-        
+
         veiculo = veiculos_db[veiculo_id]
         
         manutencao = {
@@ -754,13 +767,14 @@ async def registrar_manutencao(
 @router.get("/{veiculo_id}/manutencoes")
 async def listar_manutencoes(
     veiculo_id: str,
+    request: Request,
     tipo: Optional[TipoManutencao] = None,
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100)
 ):
     """Lista histórico de manutenções do veículo"""
     try:
-        if veiculo_id not in veiculos_db:
+        if veiculo_id not in veiculos_db or veiculos_db[veiculo_id].get("tenant_id") != get_current_tenant_id(request):
             raise HTTPException(status_code=404, detail="Veículo não encontrado")
         
         manutencoes = manutencoes_db.get(veiculo_id, [])
@@ -791,27 +805,34 @@ async def listar_manutencoes(
 
 
 @router.delete("/{veiculo_id}")
-async def excluir_veiculo(veiculo_id: str):
-    """Exclui (inativa) um veículo"""
+async def excluir_veiculo(
+    veiculo_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """Exclui (inativa) um veículo do tenant atual"""
     try:
-        if veiculo_id not in veiculos_db:
+        tenant_id = get_current_tenant_id(request)
+
+        veiculo = db.query(Veiculo).filter(
+            Veiculo.id == veiculo_id,
+            Veiculo.tenant_id == tenant_id
+        ).first()
+
+        if not veiculo:
             raise HTTPException(status_code=404, detail="Veículo não encontrado")
-        
-        veiculo = veiculos_db[veiculo_id]
-        
-        # Soft delete
-        veiculo["status"] = StatusVeiculo.INATIVO.value
-        veiculo["disponibilidade"] = DisponibilidadeVeiculo.INDISPONIVEL.value
-        veiculo["inativado_em"] = datetime.utcnow()
-        veiculo["atualizado_em"] = datetime.utcnow()
-        
-        logger.info(f"Veículo inativado: {veiculo['placa']}")
-        
+
+        veiculo.status = StatusVeiculo.INATIVO.value
+        veiculo.disponibilidade = DisponibilidadeVeiculo.INDISPONIVEL.value
+        db.commit()
+
+        logger.info(f"Veículo inativado: {veiculo.placa}")
+
         return {
             "success": True,
             "message": "Veículo inativado com sucesso"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:

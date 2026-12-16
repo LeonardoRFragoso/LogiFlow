@@ -16,8 +16,9 @@ from database import SessionLocal
 class TenantProvisioningService:
     """Serviço para provisionar automaticamente novos tenants"""
     
-    def __init__(self):
-        self.db = SessionLocal()
+    def __init__(self, db: Session = None):
+        self._owns_db = db is None
+        self.db = db if db is not None else SessionLocal()
     
     def generate_subdomain(self, company_name: str) -> str:
         """
@@ -170,7 +171,7 @@ class TenantProvisioningService:
                 plan=plan,
                 status="active",
                 amount=amount,
-                gateway=gateway,
+                payment_gateway=gateway,
                 gateway_subscription_id=gateway_subscription_id,
                 gateway_customer_id=gateway_customer_id,
                 current_period_start=datetime.utcnow(),
@@ -324,8 +325,8 @@ class TenantProvisioningService:
             raise
     
     def __del__(self):
-        """Fechar sessão do banco ao destruir objeto"""
-        if hasattr(self, 'db'):
+        """Fecha a sessão somente se ela foi criada por este serviço."""
+        if getattr(self, "_owns_db", False) and hasattr(self, 'db'):
             self.db.close()
 
 
@@ -338,12 +339,13 @@ def provision_tenant_from_payment(
     plan: str,
     amount: float,
     gateway_data: dict = None,
-    lead_id: int = None
+    lead_id: int = None,
+    db: Session = None
 ) -> dict:
     """
     Função helper para provisionar tenant após pagamento aprovado
     """
-    service = TenantProvisioningService()
+    service = TenantProvisioningService(db=db)
     
     return service.provision_complete_tenant(
         company_name=company_name,

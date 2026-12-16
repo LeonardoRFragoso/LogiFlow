@@ -298,7 +298,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = De
 
 async def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
     """Verifica se o usuário é admin"""
-    if current_user["tipo"] != TipoUsuario.ADMIN.value:
+    if current_user.tipo != TipoUsuario.ADMIN.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Acesso restrito a administradores"
@@ -308,7 +308,7 @@ async def get_current_admin(current_user: User = Depends(get_current_user)) -> U
 
 async def get_current_gerente_ou_admin(current_user: User = Depends(get_current_user)) -> User:
     """Verifica se o usuário é gerente ou admin"""
-    if current_user["tipo"] not in [TipoUsuario.ADMIN.value, TipoUsuario.GERENTE.value]:
+    if current_user.tipo not in [TipoUsuario.ADMIN.value, TipoUsuario.GERENTE.value]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Acesso restrito a gerentes ou administradores"
@@ -698,8 +698,11 @@ async def listar_usuarios(
     current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    """Lista todos os usuários (admin only)"""
-    usuarios_query = db.query(User).all()
+    """Lista usuários do tenant do admin (admin only)"""
+    query = db.query(User)
+    if current_user.tenant_id is not None:
+        query = query.filter(User.tenant_id == current_user.tenant_id)
+    usuarios_query = query.all()
     usuarios = []
     for u in usuarios_query:
         usuarios.append({
@@ -739,6 +742,7 @@ async def criar_usuario(
         senha_hash=_hash_senha(request.senha),
         tipo=request.tipo.value,
         status=StatusUsuario.ATIVO.value,
+        tenant_id=current_user.tenant_id,
     )
     
     db.add(usuario)
@@ -765,10 +769,10 @@ async def alterar_status_usuario(
     current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    """Altera status de um usuário (admin only)"""
+    """Altera status de um usuário (admin only, somente do próprio tenant)"""
     usuario = _get_user_by_id(db, user_id)
-    
-    if not usuario:
+
+    if not usuario or (current_user.tenant_id is not None and usuario.tenant_id != current_user.tenant_id):
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     
     if usuario.id == current_user.id:
@@ -796,10 +800,10 @@ async def excluir_usuario(
     current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    """Exclui (inativa) um usuário (admin only)"""
+    """Exclui (inativa) um usuário (admin only, somente do próprio tenant)"""
     usuario = _get_user_by_id(db, user_id)
-    
-    if not usuario:
+
+    if not usuario or (current_user.tenant_id is not None and usuario.tenant_id != current_user.tenant_id):
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     
     if usuario.id == current_user.id:

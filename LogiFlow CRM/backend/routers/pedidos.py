@@ -170,6 +170,14 @@ except ImportError:
     logger.warning("seed_data não encontrado, iniciando com banco vazio")
 
 
+def _pedido_do_tenant(pedido_id: str, tenant_id) -> dict:
+    """Retorna o pedido somente se pertencer ao tenant (senão 404)."""
+    pedido = pedidos_db.get(pedido_id)
+    if not pedido or pedido.get("tenant_id") != tenant_id:
+        raise HTTPException(status_code=404, detail="Pedido não encontrado")
+    return pedido
+
+
 def gerar_numero_pedido() -> str:
     global pedido_counter
     pedido_counter += 1
@@ -253,6 +261,7 @@ async def listar_pedidos(
 
 @router.get("/em-andamento")
 async def listar_pedidos_em_andamento(
+    request: Request,
     motorista_id: Optional[str] = None
 ):
     """Lista pedidos ativos (não finalizados)"""
@@ -266,9 +275,10 @@ async def listar_pedidos_em_andamento(
             StatusPedido.EM_ROTA_ENTREGA.value
         ]
         
+        tenant_id = get_current_tenant_id(request)
         pedidos = [
             p for p in pedidos_db.values()
-            if p["status"] in status_ativos
+            if p["status"] in status_ativos and p.get("tenant_id") == tenant_id
         ]
         
         if motorista_id:
@@ -287,14 +297,16 @@ async def listar_pedidos_em_andamento(
 
 @router.get("/estatisticas")
 async def estatisticas_pedidos(
+    request: Request,
     periodo_dias: int = Query(30, ge=1, le=365)
 ):
     """Estatísticas de pedidos"""
     try:
         data_limite = datetime.utcnow() - timedelta(days=periodo_dias)
+        tenant_id = get_current_tenant_id(request)
         pedidos = [
             p for p in pedidos_db.values()
-            if p["criado_em"] >= data_limite
+            if p["criado_em"] >= data_limite and p.get("tenant_id") == tenant_id
         ]
         
         total = len(pedidos)
@@ -335,15 +347,14 @@ async def estatisticas_pedidos(
 
 
 @router.get("/{pedido_id}")
-async def obter_pedido(pedido_id: str):
+async def obter_pedido(pedido_id: str, request: Request):
     """Obtém detalhes de um pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(request))
+
         return {
             "success": True,
-            "data": pedidos_db[pedido_id]
+            "data": pedido
         }
         
     except HTTPException:
@@ -354,9 +365,10 @@ async def obter_pedido(pedido_id: str):
 
 
 @router.post("")
-async def criar_pedido(request: CriarPedidoRequest):
+async def criar_pedido(request: CriarPedidoRequest, http_request: Request):
     """Cria um novo pedido de frete"""
     try:
+        tenant_id = get_current_tenant_id(http_request)
         pedido_id = str(uuid.uuid4())
         numero = gerar_numero_pedido()
         codigo_rastreio = gerar_codigo_rastreio()
@@ -367,6 +379,7 @@ async def criar_pedido(request: CriarPedidoRequest):
         )
         
         pedido = {
+            "tenant_id": tenant_id,
             "id": pedido_id,
             "numero": numero,
             "codigo_rastreio": codigo_rastreio,
@@ -424,14 +437,12 @@ async def criar_pedido(request: CriarPedidoRequest):
 @router.put("/{pedido_id}")
 async def atualizar_pedido(
     pedido_id: str,
+    http_request: Request,
     request: AtualizarPedidoRequest
 ):
     """Atualiza um pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(http_request))
         
         update_data = request.dict(exclude_unset=True)
         for key, value in update_data.items():
@@ -459,13 +470,10 @@ async def atualizar_pedido(
 
 
 @router.post("/{pedido_id}/confirmar")
-async def confirmar_pedido(pedido_id: str):
+async def confirmar_pedido(pedido_id: str, request: Request):
     """Confirma um pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(request))
         now = datetime.utcnow()
         
         pedido["status"] = StatusPedido.CONFIRMADO.value
@@ -495,14 +503,12 @@ async def confirmar_pedido(pedido_id: str):
 @router.post("/{pedido_id}/atribuir-motorista")
 async def atribuir_motorista(
     pedido_id: str,
+    http_request: Request,
     request: AtribuirMotoristaRequest
 ):
     """Atribui motorista e veículo ao pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         pedido["motorista_id"] = request.motorista_id
@@ -536,14 +542,12 @@ async def atribuir_motorista(
 @router.post("/{pedido_id}/coleta")
 async def registrar_coleta(
     pedido_id: str,
+    http_request: Request,
     request: RegistrarColetaRequest
 ):
     """Registra que a carga foi coletada"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         pedido["status"] = StatusPedido.COLETADO.value
@@ -576,14 +580,12 @@ async def registrar_coleta(
 @router.post("/{pedido_id}/entrega")
 async def registrar_entrega(
     pedido_id: str,
+    http_request: Request,
     request: RegistrarEntregaRequest
 ):
     """Registra a entrega do pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         pedido["status"] = StatusPedido.ENTREGUE.value
@@ -618,14 +620,12 @@ async def registrar_entrega(
 @router.post("/{pedido_id}/cancelar")
 async def cancelar_pedido(
     pedido_id: str,
+    http_request: Request,
     request: CancelarPedidoRequest
 ):
     """Cancela um pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(http_request))
         
         if pedido["status"] == StatusPedido.ENTREGUE.value:
             raise HTTPException(
@@ -663,15 +663,13 @@ async def cancelar_pedido(
 @router.patch("/{pedido_id}/status")
 async def atualizar_status_pedido(
     pedido_id: str,
+    request: Request,
     status: StatusPedido,
     observacao: Optional[str] = None
 ):
     """Atualiza status do pedido"""
     try:
-        if pedido_id not in pedidos_db:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado")
-        
-        pedido = pedidos_db[pedido_id]
+        pedido = _pedido_do_tenant(pedido_id, get_current_tenant_id(request))
         now = datetime.utcnow()
         
         pedido["status"] = status.value
