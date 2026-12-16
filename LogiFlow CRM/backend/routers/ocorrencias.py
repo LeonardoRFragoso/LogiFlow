@@ -100,6 +100,70 @@ def _ocorrencia_do_tenant(ocorrencia_id: str, tenant_id) -> dict:
     return ocorrencia
 
 
+# ========================================
+# Persistência no banco (Sprint 1)
+# ========================================
+# A ocorrência nasce na tabela `ocorrencias` (com `tenant_id`, migration
+# 014) e o dict em memória vira apenas o read-model operacional do
+# router. Mudanças de status são espelhadas na linha do banco.
+
+def _persist_ocorrencia_db(ocorrencia: dict) -> None:
+    try:
+        from database import get_session_local
+        from models import Ocorrencia as OcorrenciaModel
+        db = get_session_local()()
+        try:
+            entrega_id = None
+            try:
+                entrega_id = int(ocorrencia.get("pedido_id"))
+            except (TypeError, ValueError):
+                entrega_id = None
+            row = OcorrenciaModel(
+                entrega_id=entrega_id,
+                tenant_id=ocorrencia.get("tenant_id"),
+                tipo=ocorrencia.get("tipo"),
+                titulo=ocorrencia.get("titulo"),
+                descricao=ocorrencia.get("descricao"),
+                prioridade=ocorrencia.get("prioridade"),
+                status=ocorrencia.get("status"),
+                data_ocorrencia=ocorrencia.get("data_ocorrencia"),
+                criado_em=ocorrencia.get("criado_em"),
+                atualizado_em=ocorrencia.get("atualizado_em"),
+            )
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            ocorrencia["db_id"] = row.id
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao persistir ocorrência no banco: {e}")
+
+
+def _sync_ocorrencia_db(ocorrencia: dict) -> None:
+    db_id = ocorrencia.get("db_id")
+    if not db_id:
+        return
+    try:
+        from database import get_session_local
+        from models import Ocorrencia as OcorrenciaModel
+        db = get_session_local()()
+        try:
+            row = db.query(OcorrenciaModel).filter(
+                OcorrenciaModel.id == db_id,
+                OcorrenciaModel.tenant_id == ocorrencia.get("tenant_id"),
+            ).first()
+            if row:
+                row.status = ocorrencia.get("status")
+                row.prioridade = ocorrencia.get("prioridade")
+                row.atualizado_em = ocorrencia.get("atualizado_em")
+                db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao sincronizar ocorrência no banco: {e}")
+
+
 def gerar_numero_ocorrencia() -> str:
     global ocorrencia_counter
     ocorrencia_counter += 1
@@ -310,6 +374,7 @@ async def criar_ocorrencia(request: CriarOcorrenciaRequest, http_request: Reques
         }
         
         ocorrencias_db[ocorrencia_id] = ocorrencia
+        _persist_ocorrencia_db(ocorrencia)
         
         logger.info(f"Ocorrência criada: {numero}")
         
@@ -351,6 +416,8 @@ async def atualizar_ocorrencia(
                 "status": request.status.value,
                 "descricao": f"Status alterado para {request.status.value}"
             })
+        
+        _sync_ocorrencia_db(ocorrencia)
         
         return {
             "success": True,
@@ -422,6 +489,8 @@ async def resolver_ocorrencia(
         
         logger.info(f"Ocorrência resolvida: {ocorrencia['numero']}")
         
+        _sync_ocorrencia_db(ocorrencia)
+        
         return {
             "success": True,
             "message": "Ocorrência resolvida",
@@ -457,6 +526,8 @@ async def atualizar_status_ocorrencia(
         
         if status == StatusOcorrencia.RESOLVIDA:
             ocorrencia["resolvida_em"] = now
+        
+        _sync_ocorrencia_db(ocorrencia)
         
         return {
             "success": True,

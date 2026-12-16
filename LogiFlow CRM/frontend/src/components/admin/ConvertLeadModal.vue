@@ -63,9 +63,10 @@
                 <label>Tipo de Plano</label>
                 <select v-model="formData.plan_type" class="form-select">
                   <option value="trial">Trial (Teste Grátis - 14 dias)</option>
-                  <option value="starter">Starter (Básico)</option>
-                  <option value="professional">Professional (Profissional)</option>
-                  <option value="enterprise">Enterprise (Empresarial)</option>
+                  <option value="mei">MEI (Entrada)</option>
+                  <option value="pequena">Pequena</option>
+                  <option value="pro">Pro</option>
+                  <option value="frota">Frota (Topo)</option>
                 </select>
               </div>
 
@@ -254,15 +255,15 @@ export default {
           description: '14 dias de acesso completo sem custo'
         },
         starter: {
-          title: 'Starter - Plano Básico',
+          title: 'MEI - Plano de Entrada',
           description: 'Ideal para pequenas empresas iniciando'
         },
         professional: {
-          title: 'Professional - Plano Profissional',
+          title: 'Pequena - Plano para Pequenas Transportadoras',
           description: 'Recursos avançados para empresas em crescimento'
         },
         enterprise: {
-          title: 'Enterprise - Plano Empresarial',
+          title: 'Pro/Frota - Planos Avançados',
           description: 'Solução completa para grandes operações'
         }
       };

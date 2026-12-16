@@ -20,8 +20,19 @@ logger = logging.getLogger(__name__)
 class TenantMiddleware(BaseHTTPMiddleware):
     """
     Middleware para resolver e validar o tenant em cada requisição
+
+    A validação é REAL (Sprint 1): o tenant é buscado no banco e precisa
+    existir e estar ativo. `session_factory` pode ser injetada (testes);
+    por padrão usa `database.get_session_local()`.
     """
-    
+
+    session_factory = None
+
+    def __init__(self, app, session_factory=None):
+        super().__init__(app)
+        if session_factory is not None:
+            self.session_factory = session_factory
+
     # Rotas que não requerem tenant
     EXEMPT_PATHS = [
         "/api/v1/auth/login",
@@ -35,6 +46,12 @@ class TenantMiddleware(BaseHTTPMiddleware):
         "/api/v1/leads/",    # Captura de leads público
         "/api/v1/demo",      # Endpoints públicos de demo/landing page
         "/demo",             # Fallback para rotas sem /api/v1
+        # Billing pré-tenant (Sprint 1): quem assina ainda não tem tenant.
+        # O webhook do gateway nunca carrega tenant — sem a isenção ele era
+        # bloqueado com 400 em produção (achado estrutural nº 4 da Sprint 0).
+        "/api/v1/billing/webhooks/",
+        "/api/v1/billing/checkout",
+        "/api/v1/billing/plans",
     ]
     
     async def dispatch(self, request: Request, call_next):
@@ -178,20 +195,44 @@ class TenantMiddleware(BaseHTTPMiddleware):
     
     async def _validate_tenant(self, tenant_id: int) -> Optional[dict]:
         """
-        Valida se o tenant existe e está ativo
-        TODO: Implementar consulta real ao banco
+        Valida se o tenant existe e está ativo — consulta REAL ao banco
+        (Sprint 1; substitui o mock da Sprint 0, que aceitava qualquer
+        header/claim como tenant válido).
+
+        Retorna None (→ 403 no dispatch) quando:
+        - o tenant não existe;
+        - o tenant não está ativo (status diferente de "active"/"ativo");
+        - a consulta falha (fail-closed: sem prova, sem acesso).
         """
-        # Mock - em produção, buscar do banco
-        # from database import get_db
-        # tenant = db.query(Tenant).filter(Tenant.id == tenant_id, Tenant.ativo == True).first()
-        
-        # Por enquanto, retornar mock
-        return {
-            "id": tenant_id,
-            "nome": f"Tenant {tenant_id}",
-            "ativo": True,
-            "plano": "professional"
-        }
+        try:
+            from database import get_session_local
+            from models_main import Tenant
+
+            factory = self.session_factory or get_session_local()
+            db = factory()
+            try:
+                tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+                if tenant is None:
+                    return None
+                status = (getattr(tenant, "status", "") or "")
+                if isinstance(status, str):
+                    ativo = status.strip().lower() in ("active", "ativo")
+                else:  # enum StatusTenant
+                    ativo = getattr(status, "value", "") in ("active", "ativo")
+                if not ativo:
+                    return None
+                return {
+                    "id": tenant.id,
+                    "nome": tenant.company_name,
+                    "ativo": True,
+                    "plano": tenant.plan,
+                    "subdomain": tenant.subdomain,
+                }
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Erro ao validar tenant {tenant_id}: {e}")
+            return None
 
 
 def get_current_tenant_id(request: Request) -> int:

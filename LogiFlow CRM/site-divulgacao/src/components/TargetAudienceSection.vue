@@ -72,7 +72,7 @@ const segments = [
       'Suporte por email',
       'Ideal para começar'
     ],
-    price: 'R$ 299/mês'
+    price: 'R$ 79,90/mês'
   },
   {
     icon: '🚛',
@@ -85,7 +85,7 @@ const segments = [
       'Rastreamento GPS',
       'Suporte prioritário'
     ],
-    price: 'R$ 599/mês'
+    price: 'R$ 399,90/mês'
   },
   {
     icon: '🏭',
@@ -98,7 +98,7 @@ const segments = [
       'Gerente de conta dedicado',
       'Treinamento presencial'
     ],
-    price: 'R$ 1.499/mês'
+    price: 'R$ 599,90/mês'
   }
 ]
 </script>

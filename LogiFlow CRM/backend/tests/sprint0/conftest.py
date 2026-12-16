@@ -22,6 +22,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import models  # noqa: F401  (registra todas as tabelas, incl. notifications)
+import models_crm_enterprise  # noqa: F401  (tabelas do CRM enterprise)
+import database
 from database import Base, get_db
 from middleware.tenant import TenantMiddleware
 from routers import (
@@ -29,10 +31,13 @@ from routers import (
     billing,
     clientes,
     cotacoes,
+    crm_enterprise,
+    dashboard,
     entregas,
     fiscal,
     motoristas,
     ocorrencias,
+    onboarding,
     pedidos,
     tenant_credentials,
     tenants,
@@ -62,6 +67,9 @@ def _build_app() -> FastAPI:
     app.include_router(tenant_credentials.router, prefix="/api/v1/tenant-credentials")
     app.include_router(tenants.router, prefix="/api/v1/api/tenants")
     app.include_router(billing.router, prefix="/api/v1")
+    app.include_router(crm_enterprise.router, prefix="/api/v1")
+    app.include_router(dashboard.router, prefix="/api/v1/dashboard")
+    app.include_router(onboarding.router, prefix="/api/v1/onboarding")
     return app
 
 
@@ -83,6 +91,10 @@ app.dependency_overrides[get_db] = override_get_db
 def db():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    # Sprint 1: middleware e write-through usam database.get_session_local()
+    # — apontar a factory global para o banco de teste (restaurada ao fim).
+    _prev_session_local = database._SessionLocal
+    database._SessionLocal = TestingSessionLocal
     # stores em memória dos routers legados começam vazios
     pedidos.pedidos_db.clear()
     ocorrencias.ocorrencias_db.clear()
@@ -91,6 +103,7 @@ def db():
     session = TestingSessionLocal()
     yield session
     session.close()
+    database._SessionLocal = _prev_session_local
 
 
 @pytest.fixture()
@@ -113,7 +126,7 @@ def make_tenant(db, subdomain, company):
         db_user=f"user_{subdomain}",
         db_password="x" * 16,
         status="active",
-        plan="professional",
+        plan="pro",
         max_users=15,
         max_vehicles=30,
         max_orders_per_month=-1,
@@ -166,6 +179,7 @@ def world(db):
         Entrega,
         Lead,
         Motorista,
+        Opportunity,
         Pedido,
         Subscription,
         TenantCredentials,
@@ -252,7 +266,7 @@ def world(db):
         )
         sub = Subscription(
             tenant_id=t.id,
-            plan="professional",
+            plan="pro",
             status="active",
             amount=599.0,
             current_period_start=datetime.utcnow(),
@@ -260,8 +274,16 @@ def world(db):
             payment_gateway="mercadopago",
             gateway_subscription_id=f"sub-{tag}",
         )
-        db.add_all([cfg, cte, cred, sub])
+        opp = Opportunity(
+            cliente_id=cli.id,
+            nome=f"Oportunidade Secreta {tag}",
+            valor_estimado=10000.0 if tag == "A" else 77777.0,
+            probabilidade=50,
+            sales_stage="lead",
+        )
+        db.add_all([cfg, cte, cred, sub, opp])
         db.commit()
+        db.refresh(opp)
         return {
             "tenant": t,
             "cliente": cli,
@@ -273,6 +295,7 @@ def world(db):
             "cte": cte,
             "credencial": cred,
             "subscription": sub,
+            "oportunidade": opp,
         }
 
     A = seed(tA, "A")

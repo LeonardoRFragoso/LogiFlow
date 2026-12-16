@@ -32,7 +32,7 @@ mp_service = MercadoPagoService(MP_ACCESS_TOKEN) if MP_ACCESS_TOKEN else None
 
 class CheckoutRequest(BaseModel):
     lead_id: int
-    plan: str  # starter, professional, enterprise
+    plan: str  # mei, pequena, pro, frota
     payment_method: str  # credit_card, pix, boleto
     card_token: Optional[str] = None  # Token do cartão (se credit_card)
 
@@ -302,7 +302,7 @@ async def process_approved_payment(payment_data: dict, db: Session):
 
         external_ref = payment_data.get("external_reference", "") or ""
         metadata = payment_data.get("metadata", {}) or {}
-        plan_id = metadata.get("plan", "starter")
+        plan_id = metadata.get("plan", "mei")
 
         if not external_ref.startswith("lead_"):
             logger.error(f"❌ external_reference inesperado: {external_ref!r}")

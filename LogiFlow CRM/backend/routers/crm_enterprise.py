@@ -4,7 +4,7 @@ LogiFlow CRM - Router Enterprise Principal
 Endpoints completos para CRM nível Enterprise
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session, joinedload, selectinload
 from typing import List, Optional
 from datetime import datetime, date
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from loguru import logger
 
 from database import get_db
+from middleware.tenant import get_current_tenant_id
 from models import (
     Opportunity, CustomerInteraction, Cliente, Lead,
     OpportunityStageHistory, SalesStage, InteractionType, StatusLead, User
@@ -142,6 +143,39 @@ class LeadUpdateEnterprise(BaseModel):
     proximo_followup_em: Optional[datetime] = None
 
 
+
+
+# ========================================
+# Escopo multi-tenant (Sprint 1)
+# ========================================
+# Opportunity e CustomerInteraction não têm tenant_id próprio: o escopo
+# é o do Cliente dono. Toda leitura/escrita deste router passa por um
+# destes guardas — recurso de outro tenant responde 404 (não vaza nem
+# a existência).
+
+def _cliente_do_tenant(db: Session, cliente_id, tenant_id: int):
+    cliente = db.query(Cliente).filter(
+        Cliente.id == cliente_id, Cliente.tenant_id == tenant_id
+    ).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+    return cliente
+
+
+def _oportunidade_do_tenant(db: Session, opportunity_id, tenant_id: int):
+    opp = (
+        db.query(Opportunity)
+        .options(joinedload(Opportunity.cliente))
+        .options(joinedload(Opportunity.responsavel))
+        .join(Cliente, Opportunity.cliente_id == Cliente.id)
+        .filter(Opportunity.id == opportunity_id, Cliente.tenant_id == tenant_id)
+        .first()
+    )
+    if not opp:
+        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    return opp
+
+
 # ========================================
 # Oportunidades Endpoints
 # ========================================
@@ -149,12 +183,11 @@ class LeadUpdateEnterprise(BaseModel):
 @router.post("/opportunities", response_model=OpportunityResponse, status_code=201)
 async def criar_oportunidade(
     opp: OpportunityCreate,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Cria nova oportunidade"""
-    cliente = db.query(Cliente).filter(Cliente.id == opp.cliente_id).first()
-    if not cliente:
-        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+    cliente = _cliente_do_tenant(db, opp.cliente_id, get_current_tenant_id(request))
     
     nova_opp = Opportunity(
         cliente_id=opp.cliente_id,
@@ -164,7 +197,7 @@ async def criar_oportunidade(
         probabilidade=opp.probabilidade,
         sales_stage=opp.sales_stage,
         data_prevista_fechamento=opp.data_prevista_fechamento,
-        responsavel_id=opp.responsavel_id,
+        responsavel_id=str(opp.responsavel_id) if opp.responsavel_id else None,
         origem=opp.origem,
         proximo_passo=opp.proximo_passo
     )
@@ -186,8 +219,8 @@ async def criar_oportunidade(
     logger.info(f"Oportunidade criada: {nova_opp.nome} ({nova_opp.id})")
     
     return OpportunityResponse(
-        id=nova_opp.id,
-        cliente_id=nova_opp.cliente_id,
+        id=str(nova_opp.id),
+        cliente_id=str(nova_opp.cliente_id),
         cliente_nome=cliente.razao_social,
         nome=nova_opp.nome,
         descricao=nova_opp.descricao,
@@ -207,6 +240,7 @@ async def criar_oportunidade(
 
 @router.get("/opportunities", response_model=List[OpportunityResponse])
 async def listar_oportunidades(
+    request: Request,
     sales_stage: Optional[str] = None,
     cliente_id: Optional[str] = None,
     responsavel_id: Optional[str] = None,
@@ -218,7 +252,9 @@ async def listar_oportunidades(
     # Eager loading para evitar N+1 queries
     query = db.query(Opportunity)\
         .options(joinedload(Opportunity.cliente))\
-        .options(joinedload(Opportunity.responsavel))
+        .options(joinedload(Opportunity.responsavel))\
+        .join(Cliente, Opportunity.cliente_id == Cliente.id)\
+        .filter(Cliente.tenant_id == get_current_tenant_id(request))
     
     if sales_stage:
         query = query.filter(Opportunity.sales_stage == sales_stage)
@@ -233,8 +269,8 @@ async def listar_oportunidades(
     resultado = []
     for opp in opps:
         resultado.append(OpportunityResponse(
-            id=opp.id,
-            cliente_id=opp.cliente_id,
+            id=str(opp.id),
+            cliente_id=str(opp.cliente_id),
             cliente_nome=opp.cliente.razao_social if opp.cliente else None,
             nome=opp.nome,
             descricao=opp.descricao,
@@ -243,7 +279,7 @@ async def listar_oportunidades(
             sales_stage=opp.sales_stage,
             data_prevista_fechamento=opp.data_prevista_fechamento,
             data_fechamento=opp.data_fechamento,
-            responsavel_id=opp.responsavel_id,
+            responsavel_id=str(opp.responsavel_id) if opp.responsavel_id else None,
             responsavel_nome=opp.responsavel.nome if opp.responsavel else None,
             origem=opp.origem,
             proximo_passo=opp.proximo_passo,
@@ -257,20 +293,15 @@ async def listar_oportunidades(
 @router.get("/opportunities/{opportunity_id}", response_model=OpportunityResponse)
 async def obter_oportunidade(
     opportunity_id: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Obtém detalhes de uma oportunidade"""
-    opp = db.query(Opportunity)\
-        .options(joinedload(Opportunity.cliente))\
-        .options(joinedload(Opportunity.responsavel))\
-        .filter(Opportunity.id == opportunity_id)\
-        .first()
-    if not opp:
-        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    opp = _oportunidade_do_tenant(db, opportunity_id, get_current_tenant_id(request))
     
     return OpportunityResponse(
-        id=opp.id,
-        cliente_id=opp.cliente_id,
+        id=str(opp.id),
+        cliente_id=str(opp.cliente_id),
         cliente_nome=opp.cliente.razao_social if opp.cliente else None,
         nome=opp.nome,
         descricao=opp.descricao,
@@ -279,7 +310,7 @@ async def obter_oportunidade(
         sales_stage=opp.sales_stage,
         data_prevista_fechamento=opp.data_prevista_fechamento,
         data_fechamento=opp.data_fechamento,
-        responsavel_id=opp.responsavel_id,
+        responsavel_id=str(opp.responsavel_id) if opp.responsavel_id else None,
         responsavel_nome=opp.responsavel.nome if opp.responsavel else None,
         origem=opp.origem,
         proximo_passo=opp.proximo_passo,
@@ -292,17 +323,12 @@ async def obter_oportunidade(
 async def atualizar_oportunidade(
     opportunity_id: str,
     opp_update: OpportunityUpdate,
+    request: Request,
     usuario_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Atualiza oportunidade"""
-    opp = db.query(Opportunity)\
-        .options(joinedload(Opportunity.cliente))\
-        .options(joinedload(Opportunity.responsavel))\
-        .filter(Opportunity.id == opportunity_id)\
-        .first()
-    if not opp:
-        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    opp = _oportunidade_do_tenant(db, opportunity_id, get_current_tenant_id(request))
     
     estagio_anterior = opp.sales_stage
     
@@ -349,8 +375,8 @@ async def atualizar_oportunidade(
     logger.info(f"Oportunidade atualizada: {opp.id}")
     
     return OpportunityResponse(
-        id=opp.id,
-        cliente_id=opp.cliente_id,
+        id=str(opp.id),
+        cliente_id=str(opp.cliente_id),
         cliente_nome=opp.cliente.razao_social if opp.cliente else None,
         nome=opp.nome,
         descricao=opp.descricao,
@@ -359,7 +385,7 @@ async def atualizar_oportunidade(
         sales_stage=opp.sales_stage,
         data_prevista_fechamento=opp.data_prevista_fechamento,
         data_fechamento=opp.data_fechamento,
-        responsavel_id=opp.responsavel_id,
+        responsavel_id=str(opp.responsavel_id) if opp.responsavel_id else None,
         responsavel_nome=opp.responsavel.nome if opp.responsavel else None,
         origem=opp.origem,
         proximo_passo=opp.proximo_passo,
@@ -371,12 +397,11 @@ async def atualizar_oportunidade(
 @router.get("/opportunities/{opportunity_id}/history")
 async def obter_historico_oportunidade(
     opportunity_id: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Obtém histórico de mudanças de estágio"""
-    opp = db.query(Opportunity).filter(Opportunity.id == opportunity_id).first()
-    if not opp:
-        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    opp = _oportunidade_do_tenant(db, opportunity_id, get_current_tenant_id(request))
     
     historico = db.query(OpportunityStageHistory).filter(
         OpportunityStageHistory.oportunidade_id == opportunity_id
@@ -406,12 +431,14 @@ async def obter_historico_oportunidade(
 @router.post("/interactions", response_model=InteractionResponse, status_code=201)
 async def criar_interacao(
     interaction: InteractionCreate,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Registra nova interação"""
-    cliente = db.query(Cliente).filter(Cliente.id == interaction.cliente_id).first()
-    if not cliente:
-        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+    tenant_id = get_current_tenant_id(request)
+    cliente = _cliente_do_tenant(db, interaction.cliente_id, tenant_id)
+    if interaction.oportunidade_id:
+        _oportunidade_do_tenant(db, interaction.oportunidade_id, tenant_id)
     
     nova_interacao = CustomerInteraction(
         cliente_id=interaction.cliente_id,
@@ -438,14 +465,14 @@ async def criar_interacao(
     
     return InteractionResponse(
         id=nova_interacao.id,
-        cliente_id=nova_interacao.cliente_id,
+        cliente_id=str(nova_interacao.cliente_id),
         cliente_nome=cliente.razao_social,
-        oportunidade_id=nova_interacao.oportunidade_id,
+        oportunidade_id=str(nova_interacao.oportunidade_id) if nova_interacao.oportunidade_id else None,
         oportunidade_nome=nova_interacao.oportunidade.nome if nova_interacao.oportunidade else None,
         tipo=nova_interacao.tipo,
         assunto=nova_interacao.assunto,
         descricao=nova_interacao.descricao,
-        responsavel_id=nova_interacao.responsavel_id,
+        responsavel_id=str(nova_interacao.responsavel_id),
         responsavel_nome=nova_interacao.responsavel.nome if nova_interacao.responsavel else None,
         data_interacao=nova_interacao.data_interacao,
         duracao_minutos=nova_interacao.duracao_minutos,
@@ -458,6 +485,7 @@ async def criar_interacao(
 
 @router.get("/interactions", response_model=List[InteractionResponse])
 async def listar_interacoes(
+    request: Request,
     cliente_id: Optional[str] = None,
     oportunidade_id: Optional[str] = None,
     tipo: Optional[str] = None,
@@ -471,7 +499,9 @@ async def listar_interacoes(
     query = db.query(CustomerInteraction)\
         .options(joinedload(CustomerInteraction.cliente))\
         .options(joinedload(CustomerInteraction.responsavel))\
-        .options(joinedload(CustomerInteraction.oportunidade))
+        .options(joinedload(CustomerInteraction.oportunidade))\
+        .join(Cliente, CustomerInteraction.cliente_id == Cliente.id)\
+        .filter(Cliente.tenant_id == get_current_tenant_id(request))
     
     if cliente_id:
         query = query.filter(CustomerInteraction.cliente_id == cliente_id)
@@ -489,14 +519,14 @@ async def listar_interacoes(
     for inter in interacoes:
         resultado.append(InteractionResponse(
             id=inter.id,
-            cliente_id=inter.cliente_id,
+            cliente_id=str(inter.cliente_id),
             cliente_nome=inter.cliente.razao_social if inter.cliente else None,
-            oportunidade_id=inter.oportunidade_id,
+            oportunidade_id=str(inter.oportunidade_id) if inter.oportunidade_id else None,
             oportunidade_nome=inter.oportunidade.nome if inter.oportunidade else None,
             tipo=inter.tipo,
             assunto=inter.assunto,
             descricao=inter.descricao,
-            responsavel_id=inter.responsavel_id,
+            responsavel_id=str(inter.responsavel_id),
             responsavel_nome=inter.responsavel.nome if inter.responsavel else None,
             data_interacao=inter.data_interacao,
             duracao_minutos=inter.duracao_minutos,
@@ -515,26 +545,27 @@ async def listar_interacoes(
 
 @router.get("/metrics/conversion-rates")
 async def obter_taxas_conversao(
+    request: Request,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db)
 ):
     """Obtém taxas de conversão do funil"""
-    service = CRMMetricsService(db)
+    service = CRMMetricsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_funnel_conversion_rates(start_date, end_date)
 
 
 @router.get("/metrics/pipeline-value")
-async def obter_valor_pipeline(db: Session = Depends(get_db)):
+async def obter_valor_pipeline(request: Request, db: Session = Depends(get_db)):
     """Obtém valor do pipeline"""
-    service = CRMMetricsService(db)
+    service = CRMMetricsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_pipeline_value()
 
 
 @router.get("/metrics/customer-activity")
-async def obter_atividade_clientes(db: Session = Depends(get_db)):
+async def obter_atividade_clientes(request: Request, db: Session = Depends(get_db)):
     """Analisa atividade de clientes"""
-    service = CRMMetricsService(db)
+    service = CRMMetricsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_customer_activity_status()
 
 
@@ -543,20 +574,22 @@ async def obter_atividade_clientes(db: Session = Depends(get_db)):
 # ========================================
 
 @router.get("/metrics/dashboard")
-async def obter_dashboard_completo(db: Session = Depends(get_db)):
-    """Retorna dashboard completo de métricas (cached 5min)"""
+async def obter_dashboard_completo(request: Request, db: Session = Depends(get_db)):
+    """Retorna dashboard completo de métricas (cached 5min, por tenant)"""
+    tenant_id = get_current_tenant_id(request)
+    cache_key = f"crm:metrics:dashboard:{tenant_id}"
     # Tentar cache primeiro
-    cached = cache.get("crm:metrics:dashboard")
+    cached = cache.get(cache_key)
     if cached:
         logger.debug(" Dashboard recuperado do cache")
         return cached
-    
+
     # Se não houver cache, calcular
-    service = CRMMetricsService(db)
+    service = CRMMetricsService(db, tenant_id=tenant_id)
     dashboard = service.get_complete_dashboard()
-    
+
     # Armazenar no cache (TTL: 5 minutos)
-    cache.set("crm:metrics:dashboard", dashboard, ttl=300)
+    cache.set(cache_key, dashboard, ttl=300)
     logger.debug(" Dashboard armazenado no cache")
     
     return dashboard
@@ -567,30 +600,32 @@ async def obter_dashboard_completo(db: Session = Depends(get_db)):
 # ========================================
 
 @router.get("/alerts/all")
-async def obter_todos_alertas(db: Session = Depends(get_db)):
+async def obter_todos_alertas(request: Request, db: Session = Depends(get_db)):
     """Retorna todos os alertas comerciais"""
-    service = CRMAlertsService(db)
+    service = CRMAlertsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_all_alerts()
 
 
 @router.get("/alerts/inactive-customers")
 async def obter_clientes_inativos(
+    request: Request,
     days: int = Query(30, ge=1, le=180),
     minimum_revenue: float = Query(0, ge=0),
     db: Session = Depends(get_db)
 ):
     """Lista clientes sem contato há X dias"""
-    service = CRMAlertsService(db)
+    service = CRMAlertsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_inactive_customers(days, minimum_revenue)
 
 
 @router.get("/alerts/stalled-opportunities")
 async def obter_oportunidades_paradas(
+    request: Request,
     days: int = Query(15, ge=1, le=90),
     db: Session = Depends(get_db)
 ):
     """Lista oportunidades paradas no funil"""
-    service = CRMAlertsService(db)
+    service = CRMAlertsService(db, tenant_id=get_current_tenant_id(request))
     return service.get_stalled_opportunities(days)
 
 
@@ -601,32 +636,33 @@ async def obter_oportunidades_paradas(
 @router.get("/health-score/{cliente_id}")
 async def calcular_health_score_cliente(
     cliente_id: str,
+    request: Request,
     salvar: bool = True,
     db: Session = Depends(get_db)
 ):
     """Calcula health score de um cliente"""
-    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
-    if not cliente:
-        raise HTTPException(status_code=404, detail="Cliente não encontrado")
-    
-    service = HealthScoreService(db)
+    tenant_id = get_current_tenant_id(request)
+    cliente = _cliente_do_tenant(db, cliente_id, tenant_id)
+
+    service = HealthScoreService(db, tenant_id=tenant_id)
     return service.calcular_health_score(cliente, salvar)
 
 
 @router.post("/health-score/recalcular-todos")
-async def recalcular_todos_health_scores(db: Session = Depends(get_db)):
-    """Recalcula health score de todos os clientes"""
-    service = HealthScoreService(db)
+async def recalcular_todos_health_scores(request: Request, db: Session = Depends(get_db)):
+    """Recalcula health score de todos os clientes DO TENANT"""
+    service = HealthScoreService(db, tenant_id=get_current_tenant_id(request))
     return service.recalcular_todos_clientes()
 
 
 @router.get("/health-score/clientes-em-risco")
 async def obter_clientes_em_risco(
+    request: Request,
     threshold: float = Query(40.0, ge=0, le=100),
     db: Session = Depends(get_db)
 ):
     """Lista clientes com health score abaixo do threshold"""
-    service = HealthScoreService(db)
+    service = HealthScoreService(db, tenant_id=get_current_tenant_id(request))
     return service.identificar_clientes_em_risco(threshold)
 
 
@@ -636,25 +672,27 @@ async def obter_clientes_em_risco(
 
 @router.get("/forecast/mensal")
 async def obter_forecast_mensal(
-    ano: int,
+    request: Request,
+    ano: int = Query(...),
     mes: int = Query(..., ge=1, le=12),
     responsavel_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Obtém forecast de vendas mensal"""
-    service = SalesForecastService(db)
+    service = SalesForecastService(db, tenant_id=get_current_tenant_id(request))
     return service.calcular_forecast_mensal(ano, mes, responsavel_id)
 
 
 @router.get("/forecast/trimestral")
 async def obter_forecast_trimestral(
-    ano: int,
+    request: Request,
+    ano: int = Query(...),
     trimestre: int = Query(..., ge=1, le=4),
     responsavel_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Obtém forecast de vendas trimestral"""
-    service = SalesForecastService(db)
+    service = SalesForecastService(db, tenant_id=get_current_tenant_id(request))
     return service.calcular_forecast_trimestral(ano, trimestre, responsavel_id)
 
 
@@ -665,28 +703,28 @@ async def obter_forecast_trimestral(
 @router.get("/sla/opportunity/{opportunity_id}")
 async def verificar_sla_oportunidade(
     opportunity_id: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Verifica SLA de uma oportunidade"""
-    opp = db.query(Opportunity).filter(Opportunity.id == opportunity_id).first()
-    if not opp:
-        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
-    
-    service = OpportunitySLAService(db)
+    tenant_id = get_current_tenant_id(request)
+    opp = _oportunidade_do_tenant(db, opportunity_id, tenant_id)
+
+    service = OpportunitySLAService(db, tenant_id=tenant_id)
     return service.verificar_sla_oportunidade(opp)
 
 
 @router.get("/sla/aging")
-async def obter_aging_pipeline(db: Session = Depends(get_db)):
+async def obter_aging_pipeline(request: Request, db: Session = Depends(get_db)):
     """Obtém aging do pipeline completo"""
-    service = OpportunitySLAService(db)
+    service = OpportunitySLAService(db, tenant_id=get_current_tenant_id(request))
     return service.calcular_aging_pipeline()
 
 
 @router.get("/sla/vencidas")
-async def listar_oportunidades_vencidas(db: Session = Depends(get_db)):
+async def listar_oportunidades_vencidas(request: Request, db: Session = Depends(get_db)):
     """Lista oportunidades com SLA vencido"""
-    service = OpportunitySLAService(db)
+    service = OpportunitySLAService(db, tenant_id=get_current_tenant_id(request))
     return service.listar_oportunidades_vencidas()
 
 
@@ -697,12 +735,12 @@ async def listar_oportunidades_vencidas(db: Session = Depends(get_db)):
 @router.get("/cliente-360/{cliente_id}")
 async def obter_visao_360_cliente(
     cliente_id: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Retorna visão 360º completa do cliente"""
-    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
-    if not cliente:
-        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+    tenant_id = get_current_tenant_id(request)
+    cliente = _cliente_do_tenant(db, cliente_id, tenant_id)
     
     oportunidades = db.query(Opportunity).filter(
         Opportunity.cliente_id == cliente_id
@@ -717,7 +755,7 @@ async def obter_visao_360_cliente(
         Pedido.cliente_id == cliente_id
     ).order_by(Pedido.criado_em.desc()).limit(10).all()
     
-    health_service = HealthScoreService(db)
+    health_service = HealthScoreService(db, tenant_id=tenant_id)
     health_score_info = health_service.calcular_health_score(cliente, salvar=False)
     
     resultado = {
@@ -769,7 +807,7 @@ async def obter_visao_360_cliente(
             }
             for inter in interacoes
         ],
-        'timeline': self._construir_timeline(cliente, oportunidades, interacoes, pedidos)
+        'timeline': _construir_timeline(cliente, oportunidades, interacoes, pedidos)
     }
 
 

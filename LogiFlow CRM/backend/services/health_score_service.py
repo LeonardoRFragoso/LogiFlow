@@ -32,8 +32,11 @@ class HealthScoreService:
     PESO_ENGAJAMENTO = 0.15
     PESO_RELACIONAMENTO = 0.05
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, tenant_id=None):
         self.db = db
+        # Sprint 1: escopo multi-tenant para as varreduras (por cliente o
+        # escopo é o próprio cliente, já validado pelo router).
+        self.tenant_id = tenant_id
     
     def calcular_score_recencia(self, cliente: Cliente) -> float:
         """
@@ -271,7 +274,7 @@ class HealthScoreService:
         Returns:
             Estatísticas do recálculo
         """
-        clientes = self.db.query(Cliente).filter(Cliente.ativo == True).all()
+        clientes = self.db.query(Cliente).filter(Cliente.ativo == True, *([Cliente.tenant_id == self.tenant_id] if self.tenant_id is not None else [])).all()
         
         processados = 0
         melhoraram = 0
@@ -311,7 +314,7 @@ class HealthScoreService:
         Returns:
             Lista de clientes em risco
         """
-        clientes_risco = self.db.query(Cliente).filter(
+        clientes_risco = self.db.query(Cliente).filter(*([Cliente.tenant_id == self.tenant_id] if self.tenant_id is not None else []), 
             and_(
                 Cliente.ativo == True,
                 Cliente.health_score < threshold

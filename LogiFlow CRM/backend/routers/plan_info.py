@@ -162,7 +162,7 @@ async def comparar_planos():
     """
     comparison = []
     
-    for plan_id in ["starter", "pro", "enterprise"]:
+    for plan_id in ["mei", "pequena", "pro", "frota"]:
         plan_data = PLAN_FEATURES[plan_id]
         comparison.append({
             "id": plan_id,
@@ -171,24 +171,30 @@ async def comparar_planos():
             "features_count": len(plan_data["features"]),
             "limits": plan_data["limits"],
             "highlights": {
-                "starter": [
-                    "Gestão completa de fretes",
-                    "Emissão CT-e/MDF-e",
-                    "WhatsApp integrado",
-                    "Até 10 veículos"
+                "mei": [
+                    "Pedidos e entregas sem complicação",
+                    "App do motorista",
+                    "Link de rastreio para o cliente",
+                    "Até 5 veículos"
+                ],
+                "pequena": [
+                    "Tudo do MEI +",
+                    "Cotações e Melhor Envio",
+                    "Financeiro simples",
+                    "Portal do cliente",
+                    "Até 20 veículos"
                 ],
                 "pro": [
-                    "Tudo do Starter +",
-                    "Cotação automática",
-                    "Integração ERP",
-                    "NPS e Satisfação",
-                    "Até 50 veículos"
+                    "Tudo do Pequena +",
+                    "Fiscal CT-e/MDF-e (sua conta Focus NFe)",
+                    "GPS em tempo real",
+                    "WhatsApp completo",
+                    "Até 60 veículos"
                 ],
-                "enterprise": [
+                "frota": [
                     "Tudo do Pro +",
-                    "Rastreamento GPS",
-                    "BI e Analytics",
-                    "Veículos ilimitados",
+                    "Limites máximos",
+                    "Frota completa",
                     "Suporte prioritário"
                 ]
             }[plan_id]

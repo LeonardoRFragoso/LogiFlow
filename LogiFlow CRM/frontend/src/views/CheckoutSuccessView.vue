@@ -121,7 +121,7 @@ onMounted(() => {
   if (data.plan) {
     subscriptionData.value = {
       plan: data.plan,
-      amount: data.amount || '299',
+      amount: data.amount || '79.90',
       nextBilling: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString('pt-BR')
     }
   }

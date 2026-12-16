@@ -178,6 +178,76 @@ def _pedido_do_tenant(pedido_id: str, tenant_id) -> dict:
     return pedido
 
 
+# ========================================
+# Write-through para o banco (Sprint 1)
+# ========================================
+# Tratamento do store duplo: o dict em memória guarda o payload rico do
+# pedido (itens, endereços, histórico), mas TODA criação e mudança de
+# status é espelhada na tabela `pedidos`. Antes, um pedido criado pela
+# API não aparecia na listagem (que lê o banco) — as duas fontes
+# divergiam. Agora o banco é a fonte das listagens e a memória é o
+# detalhe operacional, sempre sincronizados na escrita.
+
+def _int_ou_none(valor):
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _persist_pedido_db(pedido: dict) -> None:
+    """Cria a linha do pedido no banco e guarda `db_id` no dict."""
+    try:
+        from database import get_session_local
+        db = get_session_local()()
+        try:
+            row = Pedido(
+                cliente_id=_int_ou_none(pedido.get("cliente_id")),
+                cliente_nome=pedido.get("cliente_nome"),
+                status=pedido.get("status"),
+                prioridade=pedido.get("prioridade"),
+                tipo_frete=pedido.get("tipo_frete"),
+                peso_total_kg=pedido.get("peso_total_kg"),
+                volume_total_m3=pedido.get("volume_total_m3"),
+                valor_mercadoria=pedido.get("valor_mercadoria"),
+                motorista_id=_int_ou_none(pedido.get("motorista_id")),
+                veiculo_id=_int_ou_none(pedido.get("veiculo_id")),
+                tenant_id=pedido.get("tenant_id"),
+                criado_em=pedido.get("criado_em"),
+            )
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            pedido["db_id"] = row.id
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao persistir pedido no banco: {e}")
+
+
+def _sync_pedido_db(pedido: dict) -> None:
+    """Espelha status/motorista/veículo do dict na linha do banco."""
+    db_id = pedido.get("db_id")
+    if not db_id:
+        return
+    try:
+        from database import get_session_local
+        db = get_session_local()()
+        try:
+            row = db.query(Pedido).filter(
+                Pedido.id == db_id, Pedido.tenant_id == pedido.get("tenant_id")
+            ).first()
+            if row:
+                row.status = pedido.get("status")
+                row.motorista_id = _int_ou_none(pedido.get("motorista_id"))
+                row.veiculo_id = _int_ou_none(pedido.get("veiculo_id"))
+                db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao sincronizar pedido no banco: {e}")
+
+
 def gerar_numero_pedido() -> str:
     global pedido_counter
     pedido_counter += 1
@@ -420,6 +490,7 @@ async def criar_pedido(request: CriarPedidoRequest, http_request: Request):
         }
         
         pedidos_db[pedido_id] = pedido
+        _persist_pedido_db(pedido)
         
         logger.info(f"Pedido criado: {numero}")
         
@@ -456,6 +527,8 @@ async def atualizar_pedido(
         
         pedido["atualizado_em"] = datetime.utcnow()
         
+        _sync_pedido_db(pedido)
+        
         return {
             "success": True,
             "message": "Pedido atualizado",
@@ -486,6 +559,8 @@ async def confirmar_pedido(pedido_id: str, request: Request):
         })
         
         logger.info(f"Pedido confirmado: {pedido['numero']}")
+        
+        _sync_pedido_db(pedido)
         
         return {
             "success": True,
@@ -526,6 +601,8 @@ async def atribuir_motorista(
         
         logger.info(f"Motorista atribuído ao pedido {pedido['numero']}")
         
+        _sync_pedido_db(pedido)
+        
         return {
             "success": True,
             "message": "Motorista atribuído com sucesso",
@@ -563,6 +640,8 @@ async def registrar_coleta(
         })
         
         logger.info(f"Coleta registrada: {pedido['numero']}")
+        
+        _sync_pedido_db(pedido)
         
         return {
             "success": True,
@@ -603,6 +682,8 @@ async def registrar_entrega(
         })
         
         logger.info(f"Entrega registrada: {pedido['numero']}")
+        
+        _sync_pedido_db(pedido)
         
         return {
             "success": True,
@@ -647,6 +728,8 @@ async def cancelar_pedido(
         
         logger.info(f"Pedido cancelado: {pedido['numero']}")
         
+        _sync_pedido_db(pedido)
+        
         return {
             "success": True,
             "message": "Pedido cancelado",
@@ -679,6 +762,8 @@ async def atualizar_status_pedido(
             "status": status.value,
             "descricao": observacao or f"Status alterado para {status.value}"
         })
+        
+        _sync_pedido_db(pedido)
         
         return {
             "success": True,

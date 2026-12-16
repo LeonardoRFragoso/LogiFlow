@@ -74,49 +74,60 @@ const frontendUrl = import.meta.env.VITE_FRONTEND_URL || 'http://localhost:3001'
 
 const plans = [
   {
-    name: 'Starter',
-    description: 'Para transportadoras iniciantes (até 5 usuários)',
-    price: '299',
+    name: 'MEI',
+    description: 'Para entregadores e vendedores começando (até 3 usuários)',
+    price: '79,90',
     popular: false,
     features: [
-      'Até 5 usuários',
-      'Gestão de clientes',
-      'Cotações e pedidos',
-      'Rastreamento básico',
+      'Até 3 usuários',
+      'Pedidos e entregas',
       'App do motorista',
+      'Link de rastreio para o cliente',
+      'WhatsApp básico',
       'Suporte por email'
     ]
   },
   {
-    name: 'Professional',
-    description: 'Para operações em crescimento (até 15 usuários)',
-    price: '599',
+    name: 'Pequena',
+    description: 'Para pequenas transportadoras (até 10 usuários)',
+    price: '199,90',
     popular: true,
     features: [
-      'Até 15 usuários',
-      'Todos os recursos do Starter',
-      'Rastreamento avançado',
-      'Integração WhatsApp',
-      'Emissão de CT-e/MDF-e',
-      'Relatórios avançados',
+      'Até 10 usuários',
+      'Todos os recursos do MEI',
+      'Cotações e Melhor Envio',
+      'Financeiro simples',
+      'Portal do cliente',
       'Suporte prioritário'
     ]
   },
   {
-    name: 'Enterprise',
-    description: 'Para grandes operações (até 50 usuários)',
-    price: '1499',
+    name: 'Pro',
+    description: 'Para operações com fiscal e GPS (até 25 usuários)',
+    price: '399,90',
     popular: false,
     features: [
-      'Até 50 usuários',
-      'Todos os recursos do Professional',
-      'API completa',
-      'Customizações',
-      'Integrações personalizadas',
-      'Treinamento dedicado',
-      'Gerente de conta',
-      'Suporte 24/7'
+      'Até 25 usuários',
+      'Todos os recursos do Pequena',
+      'Emissão de CT-e/MDF-e (Focus NFe)',
+      'Rastreamento GPS',
+      'WhatsApp completo',
+      'Relatórios avançados'
     ]
+  },
+  {
+    name: 'Frota',
+    description: 'Limites máximos para operações grandes',
+    price: '599,90',
+    popular: false,
+    features: [
+      'Usuários ilimitados',
+      'Todos os recursos do Pro',
+      'Frota completa',
+      'Suporte prioritário'
+    ]
+  }
+]
   }
 ]
 </script>

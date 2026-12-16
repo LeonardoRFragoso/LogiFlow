@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 # ===========================================
 
 PLAN_FEATURES = {
-    "starter": {
-        "name": "Starter",
-        "price": 297,
+    "mei": {
+        "name": "MEI",
+        "price": 79.90,
         "features": [
             "cotacoes",
             "pedidos",
@@ -26,23 +26,46 @@ PLAN_FEATURES = {
             "veiculos",
             "clientes",
             "ocorrencias",
-            "fiscal_cte",
-            "fiscal_mdfe",
             "whatsapp",
             "dashboard",
+            "rastreio",
             "relatorios_basicos"
         ],
         "limits": {
             "max_users": 3,
-            "max_vehicles": 10,
-            "max_orders_month": 100
+            "max_vehicles": 5,
+            "max_orders_month": 300
+        }
+    },
+    "pequena": {
+        "name": "Pequena",
+        "price": 199.90,
+        "features": [
+            "cotacoes",
+            "pedidos",
+            "entregas",
+            "motoristas",
+            "veiculos",
+            "clientes",
+            "ocorrencias",
+            "whatsapp",
+            "dashboard",
+            "rastreio",
+            "relatorios_basicos",
+            "integracao_frete",
+            "portal_cliente",
+            "financeiro_simples"
+        ],
+        "limits": {
+            "max_users": 10,
+            "max_vehicles": 20,
+            "max_orders_month": 1500
         }
     },
     "pro": {
         "name": "Pro",
-        "price": 597,
+        "price": 399.90,
         "features": [
-            # Tudo do Starter
             "cotacoes",
             "pedidos",
             "entregas",
@@ -50,32 +73,36 @@ PLAN_FEATURES = {
             "veiculos",
             "clientes",
             "ocorrencias",
-            "fiscal_cte",
-            "fiscal_mdfe",
             "whatsapp",
             "dashboard",
+            "rastreio",
             "relatorios_basicos",
-            # Recursos Pro
+            "integracao_frete",
+            "portal_cliente",
+            "financeiro_simples",
+            # Fiscal e GPS: só do Pro para cima (upsell da escada).
+            # Fiscal = Focus NFe no modelo "traga sua chave" (BYOK).
+            "fiscal_cte",
+            "fiscal_mdfe",
+            "fiscal_focusnfe",
+            "rastreamento_gps",
             "cotacao_automatica",
-            "integracao_frete",  # Melhor Envio, Frenet
-            "integracao_erp",    # Omie, Bling, Tiny
+            "integracao_erp",
             "nps_satisfacao",
             "health_score",
             "customer_success",
-            "relatorios_avancados",
-            "api_access"
+            "relatorios_avancados"
         ],
         "limits": {
-            "max_users": 10,
-            "max_vehicles": 50,
-            "max_orders_month": 500
+            "max_users": 25,
+            "max_vehicles": 60,
+            "max_orders_month": 5000
         }
     },
-    "enterprise": {
-        "name": "Enterprise",
-        "price": 997,
+    "frota": {
+        "name": "Frota",
+        "price": 599.90,
         "features": [
-            # Tudo do Pro
             "cotacoes",
             "pedidos",
             "entregas",
@@ -83,21 +110,24 @@ PLAN_FEATURES = {
             "veiculos",
             "clientes",
             "ocorrencias",
-            "fiscal_cte",
-            "fiscal_mdfe",
             "whatsapp",
             "dashboard",
+            "rastreio",
             "relatorios_basicos",
-            "cotacao_automatica",
             "integracao_frete",
+            "portal_cliente",
+            "financeiro_simples",
+            "fiscal_cte",
+            "fiscal_mdfe",
+            "fiscal_focusnfe",
+            "rastreamento_gps",
+            "cotacao_automatica",
             "integracao_erp",
             "nps_satisfacao",
             "health_score",
             "customer_success",
             "relatorios_avancados",
             "api_access",
-            # Recursos Enterprise
-            "rastreamento_gps",  # Sascar, Autotrac, Onixsat
             "bi_analytics",
             "white_label",
             "suporte_prioritario",
@@ -110,6 +140,18 @@ PLAN_FEATURES = {
         }
     }
 }
+
+# Aliases legados -> escada atual
+LEGACY_PLAN_ALIASES = {
+    "starter": "mei",
+    "professional": "pro",
+    "enterprise": "frota",
+}
+
+
+def normalize_plan(plan: str) -> str:
+    key = (plan or "mei").lower()
+    return LEGACY_PLAN_ALIASES.get(key, key)
 
 
 # Mapeamento de rotas para funcionalidades
@@ -147,8 +189,8 @@ def check_feature_access(tenant_id: str, feature: str) -> bool:
     """
     Verifica se o tenant tem acesso à funcionalidade
     """
-    plan = get_tenant_plan(tenant_id)
-    
+    plan = normalize_plan(get_tenant_plan(tenant_id))
+
     if plan not in PLAN_FEATURES:
         logger.warning(f"Plano desconhecido: {plan}")
         return False
@@ -160,8 +202,8 @@ def check_limit(tenant_id: str, limit_type: str, current_value: int) -> bool:
     """
     Verifica se o tenant está dentro dos limites do plano
     """
-    plan = get_tenant_plan(tenant_id)
-    
+    plan = normalize_plan(get_tenant_plan(tenant_id))
+
     if plan not in PLAN_FEATURES:
         return False
     
@@ -226,7 +268,7 @@ def require_plan(min_plan: str):
     Uso:
     @router.get("/endpoint", dependencies=[Depends(require_plan("pro"))])
     """
-    plan_hierarchy = ["starter", "pro", "enterprise"]
+    plan_hierarchy = ["mei", "pequena", "pro", "frota"]
     
     def check_plan(x_tenant_id: str = Header(None)):
         if not x_tenant_id:
@@ -235,7 +277,8 @@ def require_plan(min_plan: str):
                 detail="X-Tenant-ID header obrigatório"
             )
         
-        current_plan = get_tenant_plan(x_tenant_id)
+        current_plan = normalize_plan(get_tenant_plan(x_tenant_id))
+        min_plan = normalize_plan(min_plan)
         
         if current_plan not in plan_hierarchy:
             raise HTTPException(status_code=403, detail="Plano inválido")
@@ -296,16 +339,16 @@ def check_usage_limit(limit_type: str, current_value: int):
 
 def get_plan_info(plan: str) -> dict:
     """Retorna informações sobre um plano"""
-    return PLAN_FEATURES.get(plan, {})
+    return PLAN_FEATURES.get(normalize_plan(plan), {})
 
 
 def get_tenant_features(tenant_id: str) -> list:
     """Retorna lista de features disponíveis para o tenant"""
-    plan = get_tenant_plan(tenant_id)
+    plan = normalize_plan(get_tenant_plan(tenant_id))
     return PLAN_FEATURES.get(plan, {}).get("features", [])
 
 
 def get_tenant_limits(tenant_id: str) -> dict:
     """Retorna limites do plano do tenant"""
-    plan = get_tenant_plan(tenant_id)
+    plan = normalize_plan(get_tenant_plan(tenant_id))
     return PLAN_FEATURES.get(plan, {}).get("limits", {})

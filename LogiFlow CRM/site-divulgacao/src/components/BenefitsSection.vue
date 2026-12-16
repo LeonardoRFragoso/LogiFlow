@@ -40,7 +40,7 @@
               <div class="text-sm text-gray-600 mb-1">LogiFlow CRM</div>
               <div class="flex justify-between items-center">
                 <span class="text-gray-700 font-semibold">Tudo Incluído</span>
-                <span class="text-2xl font-bold text-green-600">R$ 299/mês</span>
+                <span class="text-2xl font-bold text-green-600">a partir de R$ 79,90/mês</span>
               </div>
               <div class="text-xs text-green-700 mt-2 font-semibold">✓ Setup 48h ✓ Sem contrato ✓ Suporte incluso</div>
             </div>

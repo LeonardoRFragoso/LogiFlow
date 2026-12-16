@@ -346,6 +346,32 @@ class Veiculo(Base):
         return self.ano_fabricacao
 
 
+class VeiculoManutencao(Base):
+    """Manutenções de veículos (Sprint 1).
+
+    Antes viviam apenas num dict em memória (`manutencoes_db` no router),
+    disjunto dos veículos persistidos — o store duplo fazia os endpoints
+    auxiliares enxergarem uma frota diferente da do CRUD. Agora a
+    manutenção é persistida, vinculada ao veículo e ao tenant.
+    """
+    __tablename__ = "veiculo_manutencoes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    veiculo_id = Column(Integer, ForeignKey("veiculos.id"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
+    tipo = Column(String(50), nullable=False)
+    data = Column(DateTime, nullable=False)
+    km_atual = Column(Integer, nullable=True)
+    descricao = Column(Text, nullable=True)
+    valor = Column(Float, nullable=True)
+    oficina = Column(String(255), nullable=True)
+    pecas_trocadas = Column(Text, nullable=True)  # JSON serializado (lista de peças)
+    proxima_km = Column(Integer, nullable=True)
+    proxima_data = Column(DateTime, nullable=True)
+    observacoes = Column(Text, nullable=True)
+    registrado_em = Column(DateTime, default=datetime.utcnow)
+
+
 class Pedido(Base):
     __tablename__ = "pedidos"
     
@@ -443,9 +469,12 @@ class Cotacao(Base):
 
 class Ocorrencia(Base):
     __tablename__ = "ocorrencias"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     entrega_id = Column(Integer, ForeignKey("entregas.id"), nullable=True)
+    # Multi-tenant (Sprint 1): antes a ocorrência persistida não tinha
+    # vínculo com o tenant — o isolamento dependia só do store em memória.
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
     tipo = Column(String(50))
     titulo = Column(String(200))
     descricao = Column(Text)

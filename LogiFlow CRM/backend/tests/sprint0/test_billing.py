@@ -96,7 +96,7 @@ class TestCheckout:
             headers=HDR,
             json={
                 "lead_id": lead.id,
-                "plan": "professional",
+                "plan": "pro",
                 "payment_method": "credit_card",
                 "card_token": "tok_fake_aprovado",
             },
@@ -105,32 +105,32 @@ class TestCheckout:
         body = r.json()
         assert body["success"] is True
         assert body["subscription_id"] == "sub-fake-1"
-        assert body["plan"]["amount"] == 599.0
+        assert body["plan"]["amount"] == 399.90
 
     def test_checkout_pix_gerado(self, client, fake_mp, lead):
         r = client.post(
             "/api/v1/billing/checkout/pix",
             headers=HDR,
-            json={"lead_id": lead.id, "plan": "starter", "payment_method": "pix"},
+            json={"lead_id": lead.id, "plan": "mei", "payment_method": "pix"},
         )
         assert r.status_code == 200, r.text[:300]
         body = r.json()
         assert body["success"] is True
         assert body["qr_code"] == "pix-copia-e-cola-fake"
-        assert body["amount"] == 299.0
+        assert body["amount"] == 79.90
 
     def test_checkout_lead_inexistente_404(self, client, fake_mp):
         r = client.post(
             "/api/v1/billing/checkout",
             headers=HDR,
-            json={"lead_id": 99999, "plan": "starter", "payment_method": "pix"},
+            json={"lead_id": 99999, "plan": "mei", "payment_method": "pix"},
         )
         assert r.status_code == 404
 
     def test_planos_listados(self, client, fake_mp):
         r = client.get("/api/v1/billing/plans", headers=HDR)
         assert r.status_code == 200
-        assert set(r.json()["plans"]) >= {"starter", "professional", "enterprise"}
+        assert set(r.json()["plans"]) == {"mei", "pequena", "pro", "frota"}
 
 
 class TestWebhookProvisioning:
@@ -138,11 +138,11 @@ class TestWebhookProvisioning:
         r = client.post(
             "/api/v1/billing/checkout/pix",
             headers=HDR,
-            json={"lead_id": lead.id, "plan": "professional", "payment_method": "pix"},
+            json={"lead_id": lead.id, "plan": "pro", "payment_method": "pix"},
         )
         pid = r.json()["payment_id"]
         fake_mp.payments[pid]["status"] = status
-        fake_mp.payments[pid]["metadata"] = {"plan": "professional"}
+        fake_mp.payments[pid]["metadata"] = {"plan": "pro"}
         return client.post(
             "/api/v1/billing/webhooks/mercadopago",
             headers=HDR,
@@ -157,11 +157,11 @@ class TestWebhookProvisioning:
         assert len(tenants) == 1
         tenant = tenants[0]
         assert tenant.status == "active"
-        assert tenant.plan == "professional"
+        assert tenant.plan == "pro"
         subs = db.query(Subscription).filter(Subscription.tenant_id == tenant.id).all()
         assert len(subs) == 1
         assert subs[0].status == "active"
-        assert subs[0].amount == 599.0
+        assert subs[0].amount == 399.90
         lead_db = db.query(Lead).get(lead.id)
         assert lead_db.tenant_id == tenant.id
 

@@ -27,3 +27,5 @@ from . import plan_info
 from . import clientes
 from . import entregas
 from . import dashboard
+from . import crm_enterprise
+from . import onboarding
