@@ -1,156 +1,171 @@
 """
 Router para dashboard principal
+
+Sprint 1: estatísticas REAIS e escopadas por tenant. A versão anterior
+retornava números aleatórios (random) iguais para todos os tenants —
+além de não servir para operar, misturava a noção de dados entre
+empresas. Agora tudo é agregado das tabelas do próprio tenant.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from datetime import datetime, timedelta
-import random
 from sqlalchemy.orm import Session
 from database import get_db
+from middleware.tenant import get_current_tenant_id
+from models import Entrega, Motorista, Ocorrencia, Pedido, Veiculo
 
 router = APIRouter()
 
 
+def _entregas(db: Session, tenant_id: int):
+    return db.query(Entrega).filter(Entrega.tenant_id == tenant_id)
+
+
 @router.get("/stats")
-async def obter_estatisticas_dashboard(db: Session = Depends(get_db)):
-    """
-    Obtém estatísticas para o dashboard principal
-    """
-    # TODO: Implementar consultas reais ao banco de dados
-    
-    # Mock de dados para desenvolvimento
+async def obter_estatisticas_dashboard(request: Request, db: Session = Depends(get_db)):
+    """Estatísticas do dashboard principal — somente do tenant atual."""
+    tenant_id = get_current_tenant_id(request)
+    hoje = datetime.utcnow().date()
+
+    entregas = _entregas(db, tenant_id)
+    em_transito = entregas.filter(Entrega.status == "em_transito").count()
+    entregas_hoje = (
+        entregas.filter(Entrega.status == "entregue")
+        .filter(Entrega.data_entrega >= datetime.combine(hoje, datetime.min.time()))
+        .filter(Entrega.data_entrega < datetime.combine(hoje, datetime.min.time()) + timedelta(days=1))
+        .count()
+    )
+    atrasados = (
+        entregas.filter(Entrega.status != "entregue")
+        .filter(Entrega.data_entrega < datetime.utcnow())
+        .count()
+    )
+
+    recentes = (
+        entregas.order_by(Entrega.data_entrega.desc()).limit(5).all()
+    )
+    ocorrencias = (
+        db.query(Ocorrencia)
+        .filter(Ocorrencia.tenant_id == tenant_id, Ocorrencia.status == "aberta")
+        .order_by(Ocorrencia.criado_em.desc())
+        .limit(5)
+        .all()
+    )
+
     stats = {
-        "em_transito": random.randint(15, 45),
-        "entregas_hoje": random.randint(8, 25),
-        "atrasados": random.randint(0, 5),
-        "cotacoes_abertas": random.randint(5, 20),
-        "sla": {
-            "verde": random.randint(60, 80),  # No prazo
-            "amarelo": random.randint(10, 25),  # Atenção
-            "vermelho": random.randint(0, 10)  # Atrasado
-        },
+        "tenant_id": tenant_id,
+        "em_transito": em_transito,
+        "entregas_hoje": entregas_hoje,
+        "atrasados": atrasados,
+        "total_entregas": entregas.count(),
+        "total_pedidos": db.query(Pedido).filter(Pedido.tenant_id == tenant_id).count(),
         "entregas_recentes": [
             {
-                "id": 1,
-                "codigo": "ENT-2024-001",
-                "cliente": "Alpha Trans",
-                "destino": "São Paulo/SP",
-                "status": "em_transito",
-                "previsao": (datetime.now() + timedelta(hours=4)).isoformat(),
-                "motorista": "João Silva",
-                "placa": "ABC-1234"
-            },
-            {
-                "id": 2,
-                "codigo": "ENT-2024-002",
-                "cliente": "Beta Log",
-                "destino": "Rio de Janeiro/RJ",
-                "status": "saiu_para_entrega",
-                "previsao": (datetime.now() + timedelta(hours=2)).isoformat(),
-                "motorista": "Maria Santos",
-                "placa": "DEF-5678"
-            },
-            {
-                "id": 3,
-                "codigo": "ENT-2024-003",
-                "cliente": "Gamma Cargo",
-                "destino": "Belo Horizonte/MG",
-                "status": "em_transito",
-                "previsao": (datetime.now() + timedelta(hours=6)).isoformat(),
-                "motorista": "Pedro Costa",
-                "placa": "GHI-9012"
+                "id": e.id,
+                "codigo": e.codigo,
+                "cliente": e.cliente_nome,
+                "destino": f"{e.cidade}/{e.uf}" if e.cidade else None,
+                "status": e.status,
+                "previsao": e.data_entrega.isoformat() if e.data_entrega else None,
             }
+            for e in recentes
         ],
         "ocorrencias_abertas": [
             {
-                "id": 1,
-                "tipo": "atraso",
-                "descricao": "Veículo retido em fiscalização",
-                "entrega_codigo": "ENT-2024-015",
-                "status": "aberta",
-                "criado_em": (datetime.now() - timedelta(hours=3)).isoformat()
-            },
-            {
-                "id": 2,
-                "tipo": "avaria",
-                "descricao": "Embalagem danificada na carga",
-                "entrega_codigo": "ENT-2024-012",
-                "status": "em_analise",
-                "criado_em": (datetime.now() - timedelta(hours=5)).isoformat()
+                "id": o.id,
+                "tipo": o.tipo,
+                "descricao": o.descricao,
+                "status": o.status,
+                "criado_em": o.criado_em.isoformat() if o.criado_em else None,
             }
+            for o in ocorrencias
         ],
-        "motoristas_disponiveis": random.randint(5, 15),
-        "veiculos_disponiveis": random.randint(8, 20),
-        "faturamento_mes": {
-            "valor": random.randint(150000, 500000),
-            "crescimento": random.uniform(-5.0, 15.0)
-        },
-        "alertas": [
-            {
-                "tipo": "cnh_vencendo",
-                "motorista": "João Silva",
-                "dias": 15,
-                "prioridade": "media"
-            },
-            {
-                "tipo": "manutencao",
-                "veiculo": "ABC-1234",
-                "km": 95000,
-                "prioridade": "alta"
-            }
-        ]
+        "motoristas_disponiveis": db.query(Motorista).filter(
+            Motorista.tenant_id == tenant_id, Motorista.status == "ativo"
+        ).count(),
+        "veiculos_disponiveis": db.query(Veiculo).filter(
+            Veiculo.tenant_id == tenant_id,
+            Veiculo.status == "ativo",
+            Veiculo.disponibilidade == "disponivel",
+        ).count(),
     }
-    
+
     return {"data": stats}
 
 
 @router.get("/graficos/entregas-mes")
-async def obter_grafico_entregas_mes(db: Session = Depends(get_db)):
-    """
-    Obtém dados para gráfico de entregas do mês
-    """
-    # Mock de dados
-    dados = []
-    for i in range(1, 31):
-        dados.append({
-            "dia": i,
-            "entregas": random.randint(5, 25),
-            "atrasadas": random.randint(0, 3)
-        })
-    
-    return {"data": dados}
+async def obter_grafico_entregas_mes(request: Request, db: Session = Depends(get_db)):
+    """Entregas por dia no mês atual — somente do tenant atual."""
+    tenant_id = get_current_tenant_id(request)
+    agora = datetime.utcnow()
+    inicio_mes = agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    entregas = (
+        _entregas(db, tenant_id)
+        .filter(Entrega.data_entrega >= inicio_mes)
+        .all()
+    )
+    por_dia = {}
+    for e in entregas:
+        if not e.data_entrega:
+            continue
+        dia = e.data_entrega.day
+        por_dia.setdefault(dia, {"dia": dia, "entregas": 0, "atrasadas": 0})
+        por_dia[dia]["entregas"] += 1
+        if e.status != "entregue" and e.data_entrega < agora:
+            por_dia[dia]["atrasadas"] += 1
+
+    return {"data": [por_dia[d] for d in sorted(por_dia)]}
 
 
 @router.get("/graficos/faturamento-trimestre")
-async def obter_grafico_faturamento_trimestre(db: Session = Depends(get_db)):
+async def obter_grafico_faturamento_trimestre(request: Request, db: Session = Depends(get_db)):
+    """Faturamento do trimestre a partir dos pedidos do tenant.
+
+    Sem fonte de faturamento real por pedido além de `valor_mercadoria`,
+    o gráfico soma esse valor dos pedidos criados em cada mês do
+    trimestre corrente — somente do tenant atual.
     """
-    Obtém dados para gráfico de faturamento do trimestre
-    """
-    meses = ["Janeiro", "Fevereiro", "Março"]
+    tenant_id = get_current_tenant_id(request)
+    agora = datetime.utcnow()
+    meses = []
+    for delta in (2, 1, 0):
+        ano = agora.year
+        mes = agora.month - delta
+        while mes <= 0:
+            mes += 12
+            ano -= 1
+        meses.append((ano, mes))
+
     dados = []
-    
-    for mes in meses:
+    for ano, mes in meses:
+        inicio = datetime(ano, mes, 1)
+        fim = datetime(ano + (1 if mes == 12 else 0), 1 if mes == 12 else mes + 1, 1)
+        total = (
+            db.query(Pedido)
+            .filter(
+                Pedido.tenant_id == tenant_id,
+                Pedido.criado_em >= inicio,
+                Pedido.criado_em < fim,
+            )
+            .all()
+        )
         dados.append({
-            "mes": mes,
-            "faturamento": random.randint(100000, 500000),
-            "meta": 300000
+            "mes": inicio.strftime("%B"),
+            "faturamento": round(sum(p.valor_mercadoria or 0 for p in total), 2),
+            "pedidos": len(total),
         })
-    
+
     return {"data": dados}
 
 
 @router.get("/graficos/status-entregas")
-async def obter_grafico_status_entregas(db: Session = Depends(get_db)):
-    """
-    Obtém distribuição de status das entregas
-    """
-    dados = {
-        "aguardando_coleta": random.randint(5, 15),
-        "coletado": random.randint(3, 10),
-        "em_transito": random.randint(10, 30),
-        "saiu_para_entrega": random.randint(5, 15),
-        "entregue": random.randint(50, 100),
-        "atrasado": random.randint(0, 5)
-    }
-    
-    return {"data": dados}
+async def obter_grafico_status_entregas(request: Request, db: Session = Depends(get_db)):
+    """Distribuição de status das entregas — somente do tenant atual."""
+    tenant_id = get_current_tenant_id(request)
+    entregas = _entregas(db, tenant_id).all()
 
+    dados = {}
+    for e in entregas:
+        dados[e.status or "desconhecido"] = dados.get(e.status or "desconhecido", 0) + 1
+
+    return {"data": dados}

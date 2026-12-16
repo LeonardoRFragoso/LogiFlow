@@ -241,55 +241,68 @@ const router = useRouter()
 
 const plans = ref([
   {
-    id: 'starter',
-    name: 'Plano Starter',
-    description: 'Ideal para pequenas empresas',
-    price: '299',
-    maxUsers: 5,
+    id: 'mei',
+    name: 'Plano MEI',
+    description: 'Para entregadores e vendedores que estão começando',
+    price: '79.90',
+    maxUsers: 3,
     popular: false,
     features: [
-      'Até 5 usuários',
-      'Gestão de clientes',
-      'Cotações e pedidos',
-      'Rastreamento básico',
+      'Até 3 usuários',
+      'Pedidos e entregas',
+      'App do motorista',
+      'Link de rastreio para o cliente',
+      'WhatsApp básico',
       'Suporte por email'
     ]
   },
   {
-    id: 'professional',
-    name: 'Plano Professional',
-    description: 'Para empresas em crescimento',
-    price: '599',
-    maxUsers: 15,
+    id: 'pequena',
+    name: 'Plano Pequena',
+    description: 'Para pequenas transportadoras',
+    price: '199.90',
+    maxUsers: 10,
     popular: true,
     features: [
-      'Até 15 usuários',
-      'Todos os recursos do Starter',
-      'Rastreamento avançado',
-      'Integração WhatsApp',
-      'Relatórios avançados',
-      'Suporte prioritário'
+      'Até 10 usuários',
+      'Todos os recursos do MEI',
+      'Cotações e Melhor Envio',
+      'Financeiro simples',
+      'Portal do cliente'
     ]
   },
   {
-    id: 'enterprise',
-    name: 'Plano Enterprise',
-    description: 'Para grandes operações',
-    price: '1499',
-    maxUsers: 50,
+    id: 'pro',
+    name: 'Plano Pro',
+    description: 'Para operações com fiscal e GPS',
+    price: '399.90',
+    maxUsers: 25,
     popular: false,
     features: [
-      'Até 50 usuários',
-      'Todos os recursos do Professional',
-      'API completa',
-      'Customizações',
-      'Treinamento dedicado',
-      'Suporte 24/7'
+      'Até 25 usuários',
+      'Todos os recursos do Pequena',
+      'Fiscal CT-e/MDF-e (sua conta Focus NFe)',
+      'GPS em tempo real',
+      'WhatsApp completo'
+    ]
+  },
+  {
+    id: 'frota',
+    name: 'Plano Frota',
+    description: 'Limites máximos para operações grandes',
+    price: '599.90',
+    maxUsers: -1,
+    popular: false,
+    features: [
+      'Usuários ilimitados',
+      'Todos os recursos do Pro',
+      'Frota completa',
+      'Suporte prioritário'
     ]
   }
 ])
 
-const selectedPlan = ref('professional')
+const selectedPlan = ref('pequena')
 const paymentMethod = ref('credit_card')
 const processing = ref(false)
 const pixData = ref(null)

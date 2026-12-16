@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List
 from loguru import logger
 
-from models import Opportunity, OpportunityStageHistory, SalesStage
+from models import Opportunity, OpportunityStageHistory, SalesStage, Cliente
 from models_crm_enterprise import OpportunitySLALog
 
 
@@ -31,8 +31,18 @@ class OpportunitySLAService:
         SalesStage.NEGOCIACAO.value: 30
     }
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, tenant_id=None):
         self.db = db
+        # Sprint 1: escopo multi-tenant via Cliente dono das oportunidades.
+        self.tenant_id = tenant_id
+
+    def _opp_query(self):
+        q = self.db.query(Opportunity)
+        if self.tenant_id is not None:
+            q = q.join(Cliente, Opportunity.cliente_id == Cliente.id).filter(
+                Cliente.tenant_id == self.tenant_id
+            )
+        return q
     
     def calcular_dias_no_estagio(self, oportunidade: Opportunity) -> int:
         """
@@ -118,7 +128,7 @@ class OpportunitySLAService:
         """
         Lista todas as oportunidades com SLA vencido
         """
-        oportunidades = self.db.query(Opportunity).filter(
+        oportunidades = self._opp_query().filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).all()
         
@@ -134,7 +144,7 @@ class OpportunitySLAService:
         """
         Lista oportunidades próximas do vencimento do SLA
         """
-        oportunidades = self.db.query(Opportunity).filter(
+        oportunidades = self._opp_query().filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).all()
         
@@ -153,7 +163,7 @@ class OpportunitySLAService:
         Returns:
             Estatísticas de aging por estágio
         """
-        oportunidades = self.db.query(Opportunity).filter(
+        oportunidades = self._opp_query().filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).all()
         
@@ -219,7 +229,7 @@ class OpportunitySLAService:
         """
         Verifica SLA de todas as oportunidades abertas e salva logs
         """
-        oportunidades = self.db.query(Opportunity).filter(
+        oportunidades = self._opp_query().filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).all()
         

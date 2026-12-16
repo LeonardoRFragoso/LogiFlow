@@ -9,35 +9,35 @@
       </div>
 
       <div class="plans-grid">
-        <!-- Plano Professional -->
+        <!-- Plano Pro -->
         <div class="plan-card recommended">
           <div class="recommended-badge">⭐ Recomendado</div>
-          <h3 class="plan-name">Professional</h3>
+          <h3 class="plan-name">Pro</h3>
           <div class="plan-price">
-            <span class="price">R$ 599</span>
+            <span class="price">R$ 399,90</span>
             <span class="period">/mês</span>
           </div>
           
           <ul class="features-list">
-            <li>✅ Até 15 usuários</li>
-            <li>✅ Até 30 veículos</li>
-            <li>✅ Pedidos ilimitados</li>
+            <li>✅ Até 25 usuários</li>
+            <li>✅ Até 60 veículos</li>
+            <li>✅ 5.000 pedidos/mês</li>
             <li>✅ Emissão de CT-e/MDF-e</li>
             <li>✅ Rastreamento GPS</li>
             <li>✅ WhatsApp integrado</li>
             <li>✅ Suporte prioritário</li>
           </ul>
           
-          <button @click="selectPlan('professional')" class="upgrade-btn primary">
+          <button @click="selectPlan('pro')" class="upgrade-btn primary">
             Fazer Upgrade Agora
           </button>
         </div>
 
-        <!-- Plano Enterprise -->
+        <!-- Plano Frota -->
         <div class="plan-card">
-          <h3 class="plan-name">Enterprise</h3>
+          <h3 class="plan-name">Frota</h3>
           <div class="plan-price">
-            <span class="price">R$ 1.499</span>
+            <span class="price">R$ 599,90</span>
             <span class="period">/mês</span>
           </div>
           
@@ -52,7 +52,7 @@
             <li>✅ Treinamento presencial</li>
           </ul>
           
-          <button @click="selectPlan('enterprise')" class="upgrade-btn secondary">
+          <button @click="selectPlan('frota')" class="upgrade-btn secondary">
             Fazer Upgrade Agora
           </button>
         </div>

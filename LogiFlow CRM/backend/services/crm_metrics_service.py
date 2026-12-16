@@ -29,8 +29,41 @@ class CRMMetricsService:
     - Velocity do pipeline
     """
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, tenant_id=None):
         self.db = db
+        # Sprint 1: escopo multi-tenant. Opportunity/CustomerInteraction
+        # não têm tenant_id próprio — o escopo vem do Cliente dono.
+        self.tenant_id = tenant_id
+
+    def _opp_query(self, *cols):
+        q = self.db.query(*(cols or (Opportunity,)))
+        if self.tenant_id is not None:
+            q = q.join(Cliente, Opportunity.cliente_id == Cliente.id).filter(
+                Cliente.tenant_id == self.tenant_id
+            )
+        return q
+
+    def _int_query(self):
+        q = self.db.query(CustomerInteraction)
+        if self.tenant_id is not None:
+            q = q.join(Cliente, CustomerInteraction.cliente_id == Cliente.id).filter(
+                Cliente.tenant_id == self.tenant_id
+            )
+        return q
+
+    def _hist_query(self):
+        q = self.db.query(OpportunityStageHistory)
+        if self.tenant_id is not None:
+            q = q.join(Opportunity, OpportunityStageHistory.oportunidade_id == Opportunity.id)\
+                .join(Cliente, Opportunity.cliente_id == Cliente.id)\
+                .filter(Cliente.tenant_id == self.tenant_id)
+        return q
+
+    def _cli_query(self, *cols):
+        q = self.db.query(*(cols or (Cliente,)))
+        if self.tenant_id is not None:
+            q = q.filter(Cliente.tenant_id == self.tenant_id)
+        return q
     
     def get_funnel_conversion_rates(
         self,
@@ -56,7 +89,7 @@ class CRMMetricsService:
         if not end_date:
             end_date = datetime.utcnow()
         
-        query = self.db.query(Opportunity).filter(
+        query = self._opp_query().filter(
             Opportunity.criado_em.between(start_date, end_date)
         )
         
@@ -127,13 +160,13 @@ class CRMMetricsService:
             if stage.value in ['ganho', 'perdido']:
                 continue
             
-            histories = self.db.query(OpportunityStageHistory).filter(
+            histories = self._hist_query().filter(
                 OpportunityStageHistory.estagio_novo == stage.value
             ).all()
             
             durations = []
             for history in histories:
-                next_history = self.db.query(OpportunityStageHistory).filter(
+                next_history = self._hist_query().filter(
                     and_(
                         OpportunityStageHistory.oportunidade_id == history.oportunidade_id,
                         OpportunityStageHistory.data_mudanca > history.data_mudanca
@@ -166,9 +199,7 @@ class CRMMetricsService:
                 'win_rate': 78.9
             }
         """
-        total_pipeline = self.db.query(
-            func.sum(Opportunity.valor_estimado)
-        ).filter(
+        total_pipeline = self._opp_query(func.sum(Opportunity.valor_estimado)).filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).scalar() or 0
         
@@ -178,23 +209,19 @@ class CRMMetricsService:
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).scalar() or 0
         
-        total_won = self.db.query(
-            func.sum(Opportunity.valor_estimado)
-        ).filter(Opportunity.sales_stage == SalesStage.GANHO.value).scalar() or 0
+        total_won = self._opp_query(func.sum(Opportunity.valor_estimado)).filter(Opportunity.sales_stage == SalesStage.GANHO.value).scalar() or 0
         
-        total_lost = self.db.query(
-            func.sum(Opportunity.valor_estimado)
-        ).filter(Opportunity.sales_stage == SalesStage.PERDIDO.value).scalar() or 0
+        total_lost = self._opp_query(func.sum(Opportunity.valor_estimado)).filter(Opportunity.sales_stage == SalesStage.PERDIDO.value).scalar() or 0
         
-        open_opportunities = self.db.query(Opportunity).filter(
+        open_opportunities = self._opp_query().filter(
             Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value])
         ).count()
         
-        won_count = self.db.query(Opportunity).filter(
+        won_count = self._opp_query().filter(
             Opportunity.sales_stage == SalesStage.GANHO.value
         ).count()
         
-        lost_count = self.db.query(Opportunity).filter(
+        lost_count = self._opp_query().filter(
             Opportunity.sales_stage == SalesStage.PERDIDO.value
         ).count()
         
@@ -234,24 +261,24 @@ class CRMMetricsService:
         date_30_days = now - timedelta(days=30)
         date_90_days = now - timedelta(days=90)
         
-        active_from_orders = self.db.query(Cliente.id).join(Pedido).filter(
+        active_from_orders = self._cli_query(Cliente.id).join(Pedido, Pedido.cliente_id == Cliente.id).filter(
             Pedido.criado_em >= date_30_days
         ).distinct().all()
         
-        active_from_interactions = self.db.query(Cliente.id).join(CustomerInteraction).filter(
+        active_from_interactions = self._cli_query(Cliente.id).join(CustomerInteraction, CustomerInteraction.cliente_id == Cliente.id).filter(
             CustomerInteraction.data_interacao >= date_30_days
         ).distinct().all()
         
         active_ids = set([c.id for c in active_from_orders] + [c.id for c in active_from_interactions])
         
-        at_risk_from_orders = self.db.query(Cliente.id).join(Pedido).filter(
+        at_risk_from_orders = self._cli_query(Cliente.id).join(Pedido, Pedido.cliente_id == Cliente.id).filter(
             and_(
                 Pedido.criado_em < date_30_days,
                 Pedido.criado_em >= date_90_days
             )
         ).filter(Cliente.id.notin_(active_ids)).distinct().all()
         
-        at_risk_from_interactions = self.db.query(Cliente.id).join(CustomerInteraction).filter(
+        at_risk_from_interactions = self._cli_query(Cliente.id).join(CustomerInteraction, CustomerInteraction.cliente_id == Cliente.id).filter(
             and_(
                 CustomerInteraction.data_interacao < date_30_days,
                 CustomerInteraction.data_interacao >= date_90_days
@@ -260,7 +287,7 @@ class CRMMetricsService:
         
         at_risk_ids = set([c.id for c in at_risk_from_orders] + [c.id for c in at_risk_from_interactions])
         
-        total_customers = self.db.query(Cliente).filter(Cliente.ativo == True).count()
+        total_customers = self._cli_query().filter(Cliente.ativo == True).count()
         
         active_count = len(active_ids)
         at_risk_count = len(at_risk_ids)
@@ -295,11 +322,11 @@ class CRMMetricsService:
         
         from models import User
         
-        users = self.db.query(User).all()
+        users = self.db.query(User).filter(User.tenant_id == self.tenant_id).all() if self.tenant_id is not None else self.db.query(User).all()
         performance = []
         
         for user in users:
-            user_opps = self.db.query(Opportunity).filter(
+            user_opps = self._opp_query().filter(
                 and_(
                     Opportunity.responsavel_id == user.id,
                     Opportunity.criado_em.between(start_date, end_date)
@@ -314,7 +341,7 @@ class CRMMetricsService:
             
             win_rate = (won_opps / total_opps * 100) if total_opps > 0 else 0
             
-            interactions_count = self.db.query(CustomerInteraction).filter(
+            interactions_count = self._int_query().filter(
                 and_(
                     CustomerInteraction.responsavel_id == user.id,
                     CustomerInteraction.data_interacao.between(start_date, end_date)

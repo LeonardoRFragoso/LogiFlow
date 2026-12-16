@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 from loguru import logger
 
-from models import Opportunity, SalesStage
+from models import Opportunity, SalesStage, Cliente
 from models_crm_enterprise import SalesForecast
 
 
@@ -33,8 +33,18 @@ class SalesForecastService:
         SalesStage.PERDIDO.value: 0
     }
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, tenant_id=None):
         self.db = db
+        # Sprint 1: escopo multi-tenant via Cliente dono das oportunidades.
+        self.tenant_id = tenant_id
+
+    def _opp_query(self):
+        q = self.db.query(Opportunity)
+        if self.tenant_id is not None:
+            q = q.join(Cliente, Opportunity.cliente_id == Cliente.id).filter(
+                Cliente.tenant_id == self.tenant_id
+            )
+        return q
     
     def calcular_forecast_mensal(
         self,
@@ -61,7 +71,7 @@ class SalesForecastService:
         else:
             ultimo_dia = datetime(ano, mes + 1, 1) - timedelta(days=1)
         
-        query = self.db.query(Opportunity).filter(
+        query = self._opp_query().filter(
             and_(
                 Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value]),
                 Opportunity.data_prevista_fechamento.between(primeiro_dia, ultimo_dia)
@@ -115,7 +125,7 @@ class SalesForecastService:
                     'stage': opp.sales_stage
                 })
         
-        opps_ganhas = self.db.query(Opportunity).filter(
+        opps_ganhas = self._opp_query().filter(
             and_(
                 Opportunity.sales_stage == SalesStage.GANHO.value,
                 Opportunity.data_fechamento != None,

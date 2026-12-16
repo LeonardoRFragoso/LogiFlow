@@ -3,7 +3,7 @@ LogiFlow CRM - Router Tenants
 Endpoints para gestão de tenants e estatísticas de uso
 """
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from sqlalchemy.orm import Session
 from typing import Dict
 from database import get_db
@@ -16,8 +16,11 @@ router = APIRouter()
 @router.get("/{tenant_id}/usage")
 def get_tenant_usage(
     tenant_id: int,
+    request: Request,
     db: Session = Depends(get_db)
 ) -> Dict:
+    if getattr(request.state, "tenant_id", None) != tenant_id:
+        raise HTTPException(status_code=403, detail="Acesso a outro tenant não permitido")
     """
     Retorna estatísticas de uso do tenant
     
@@ -38,8 +41,11 @@ def get_tenant_usage(
 @router.get("/{tenant_id}/info")
 def get_tenant_info(
     tenant_id: int,
+    request: Request,
     db: Session = Depends(get_db)
 ) -> Dict:
+    if getattr(request.state, "tenant_id", None) != tenant_id:
+        raise HTTPException(status_code=403, detail="Acesso a outro tenant não permitido")
     """
     Retorna informações básicas do tenant
     """

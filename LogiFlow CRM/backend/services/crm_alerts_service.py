@@ -28,8 +28,30 @@ class CRMAlertsService:
     - Clientes com valor alto sem atividade recente
     """
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, tenant_id=None):
         self.db = db
+        # Sprint 1: escopo multi-tenant via Cliente dono (ver metrics).
+        self.tenant_id = tenant_id
+
+    def _opp_query(self):
+        q = self.db.query(Opportunity)
+        if self.tenant_id is not None:
+            q = q.join(Cliente, Opportunity.cliente_id == Cliente.id).filter(
+                Cliente.tenant_id == self.tenant_id
+            )
+        return q
+
+    def _lead_query(self):
+        q = self.db.query(Lead)
+        if self.tenant_id is not None:
+            q = q.filter(Lead.tenant_id == self.tenant_id)
+        return q
+
+    def _cli_query(self, *cols):
+        q = self.db.query(*(cols or (Cliente,)))
+        if self.tenant_id is not None:
+            q = q.filter(Cliente.tenant_id == self.tenant_id)
+        return q
     
     def get_inactive_customers(
         self,
@@ -58,7 +80,7 @@ class CRMAlertsService:
             func.max(Pedido.criado_em).label('last_order')
         ).group_by(Pedido.cliente_id).subquery()
         
-        inactive_clients = self.db.query(Cliente).outerjoin(
+        inactive_clients = self._cli_query().outerjoin(
             last_interactions,
             Cliente.id == last_interactions.c.cliente_id
         ).outerjoin(
@@ -130,7 +152,7 @@ class CRMAlertsService:
         """
         cutoff_date = datetime.utcnow() - timedelta(days=days_in_stage)
         
-        opportunities = self.db.query(Opportunity).filter(
+        opportunities = self._opp_query().filter(
             and_(
                 Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value]),
                 Opportunity.atualizado_em < cutoff_date
@@ -180,7 +202,7 @@ class CRMAlertsService:
         """
         cutoff_date = datetime.utcnow() - timedelta(days=days_since_creation)
         
-        leads = self.db.query(Lead).filter(
+        leads = self._lead_query().filter(
             and_(
                 Lead.status.in_([StatusLead.NOVO.value, StatusLead.CONTATADO.value]),
                 Lead.created_at < cutoff_date,
@@ -220,7 +242,7 @@ class CRMAlertsService:
         """
         now = datetime.utcnow()
         
-        overdue_opps = self.db.query(Opportunity).filter(
+        overdue_opps = self._opp_query().filter(
             and_(
                 Opportunity.sales_stage.notin_([SalesStage.GANHO.value, SalesStage.PERDIDO.value]),
                 Opportunity.data_prevista_fechamento < now,
@@ -269,7 +291,7 @@ class CRMAlertsService:
         """
         cutoff_date = datetime.utcnow() - timedelta(days=days_inactive)
         
-        high_value_clients = self.db.query(
+        high_value_clients = self._cli_query(
             Cliente.id,
             Cliente.razao_social,
             Cliente.email,

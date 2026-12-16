@@ -63,6 +63,7 @@ try:
         dashboard,
         features,  # Feature Flags para BETA
         crm_enterprise,  # CRM Enterprise nativo - ÚNICO CRM
+        onboarding,  # Onboarding simplificado (Sprint 1)
         notifications,  # Sistema de notificações
     )
     from routers.admin import quota_router, leads_router
@@ -312,6 +313,7 @@ include_router_with_version(dashboard, prefix="/dashboard", tags=["Dashboard"])
 include_router_with_version(features, prefix="", tags=["Feature Flags"])
 include_router_with_version(crm_enterprise, prefix="", tags=["CRM Enterprise"])
 include_router_with_version(notifications)  # Sistema de notificações
+include_router_with_version(onboarding, prefix="/onboarding", tags=["Onboarding"])
 
 # ===========================================
 # Routers v2 - Clean Architecture

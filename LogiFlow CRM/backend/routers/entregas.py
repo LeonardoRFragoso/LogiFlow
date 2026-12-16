@@ -168,14 +168,36 @@ async def listar_entregas(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _entrega_response(e: Entrega) -> dict:
+    return {
+        "id": e.id,
+        "codigo": e.codigo,
+        "cliente_id": e.cliente_id,
+        "cliente_nome": e.cliente_nome,
+        "endereco_entrega": e.endereco_entrega,
+        "cidade": e.cidade,
+        "uf": e.uf,
+        "motorista_id": None,
+        "motorista_nome": None,
+        "veiculo_placa": None,
+        "status": e.status,
+        "previsao_entrega": e.data_entrega or e.created_at,
+        "observacoes": None,
+        "created_at": e.created_at,
+        "updated_at": None,
+    }
+
+
 @router.get("/stats")
-async def obter_estatisticas_entregas(db: Session = Depends(get_db)):
-    """Obtém estatísticas das entregas"""
-    total = len(entregas_mock)
-    em_transito = len([e for e in entregas_mock if e["status"] == "em_transito"])
-    entregues = len([e for e in entregas_mock if e["status"] == "entregue"])
-    atrasadas = len([e for e in entregas_mock if e["status"] in ["atrasada", "pendente"]])
-    
+async def obter_estatisticas_entregas(request: Request, db: Session = Depends(get_db)):
+    """Obtém estatísticas das entregas do tenant atual"""
+    tenant_id = get_current_tenant_id(request)
+    entregas = db.query(Entrega).filter(Entrega.tenant_id == tenant_id).all()
+    total = len(entregas)
+    em_transito = len([e for e in entregas if e.status == "em_transito"])
+    entregues = len([e for e in entregas if e.status == "entregue"])
+    atrasadas = len([e for e in entregas if e.status in ["atrasada", "pendente"]])
+
     return {
         "total": total,
         "emTransito": em_transito,
@@ -185,59 +207,75 @@ async def obter_estatisticas_entregas(db: Session = Depends(get_db)):
 
 
 @router.get("/{entrega_id}", response_model=EntregaResponse)
-async def obter_entrega(entrega_id: int, db: Session = Depends(get_db)):
-    """Obtém detalhes de uma entrega específica"""
-    entrega = next((e for e in entregas_mock if e["id"] == entrega_id), None)
-    
+async def obter_entrega(entrega_id: int, request: Request, db: Session = Depends(get_db)):
+    """Obtém detalhes de uma entrega específica (somente do tenant atual)"""
+    tenant_id = get_current_tenant_id(request)
+    entrega = db.query(Entrega).filter(
+        Entrega.id == entrega_id, Entrega.tenant_id == tenant_id
+    ).first()
+
     if not entrega:
         raise HTTPException(status_code=404, detail="Entrega não encontrada")
-    
-    return entrega
+
+    return _entrega_response(entrega)
 
 
 @router.post("/", response_model=EntregaResponse, status_code=201)
-async def criar_entrega(entrega: EntregaCreate, db: Session = Depends(get_db)):
-    """Cria uma nova entrega"""
-    nova_entrega = {
-        "id": len(entregas_mock) + 1,
-        **entrega.dict(),
-        "created_at": datetime.now().isoformat(),
-        "updated_at": None
-    }
-    
-    entregas_mock.append(nova_entrega)
-    return nova_entrega
+async def criar_entrega(entrega: EntregaCreate, request: Request, db: Session = Depends(get_db)):
+    """Cria uma nova entrega vinculada ao tenant atual"""
+    tenant_id = get_current_tenant_id(request)
+    nova = Entrega(
+        codigo=entrega.codigo,
+        cliente_id=entrega.cliente_id,
+        cliente_nome=entrega.cliente_nome,
+        endereco_entrega=entrega.endereco_entrega,
+        cidade=entrega.cidade,
+        uf=entrega.uf,
+        status=entrega.status,
+        data_entrega=entrega.previsao_entrega,
+        tenant_id=tenant_id,
+    )
+    db.add(nova)
+    db.commit()
+    db.refresh(nova)
+    return _entrega_response(nova)
 
 
 @router.patch("/{entrega_id}", response_model=EntregaResponse)
 async def atualizar_entrega(
     entrega_id: int,
     entrega: EntregaUpdate,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    """Atualiza uma entrega existente"""
-    entrega_existente = next((e for e in entregas_mock if e["id"] == entrega_id), None)
-    
-    if not entrega_existente:
+    """Atualiza uma entrega existente (somente do tenant atual)"""
+    tenant_id = get_current_tenant_id(request)
+    existente = db.query(Entrega).filter(
+        Entrega.id == entrega_id, Entrega.tenant_id == tenant_id
+    ).first()
+
+    if not existente:
         raise HTTPException(status_code=404, detail="Entrega não encontrada")
-    
-    for key, value in entrega.dict(exclude_unset=True).items():
-        if value is not None:
-            entrega_existente[key] = value
-    
-    entrega_existente["updated_at"] = datetime.now().isoformat()
-    
-    return entrega_existente
+
+    if entrega.status is not None:
+        existente.status = entrega.status
+    db.commit()
+    db.refresh(existente)
+    return _entrega_response(existente)
 
 
 @router.delete("/{entrega_id}", status_code=204)
-async def excluir_entrega(entrega_id: int, db: Session = Depends(get_db)):
-    """Exclui uma entrega"""
-    entrega_idx = next((i for i, e in enumerate(entregas_mock) if e["id"] == entrega_id), None)
-    
-    if entrega_idx is None:
+async def excluir_entrega(entrega_id: int, request: Request, db: Session = Depends(get_db)):
+    """Exclui uma entrega (somente do tenant atual)"""
+    tenant_id = get_current_tenant_id(request)
+    existente = db.query(Entrega).filter(
+        Entrega.id == entrega_id, Entrega.tenant_id == tenant_id
+    ).first()
+
+    if not existente:
         raise HTTPException(status_code=404, detail="Entrega não encontrada")
-    
-    entregas_mock.pop(entrega_idx)
+
+    db.delete(existente)
+    db.commit()
     return None
 

@@ -3,7 +3,8 @@ LogiFlow CRM - Router Ocorrências
 Endpoints para gestão de ocorrências e incidentes nas entregas
 """
 
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Request
+from middleware.tenant import get_current_tenant_id
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, date, timedelta
@@ -92,6 +93,77 @@ except ImportError:
     logger.warning("seed_data não encontrado, iniciando com banco vazio")
 
 
+def _ocorrencia_do_tenant(ocorrencia_id: str, tenant_id) -> dict:
+    ocorrencia = ocorrencias_db.get(ocorrencia_id)
+    if not ocorrencia or ocorrencia.get("tenant_id") != tenant_id:
+        raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
+    return ocorrencia
+
+
+# ========================================
+# Persistência no banco (Sprint 1)
+# ========================================
+# A ocorrência nasce na tabela `ocorrencias` (com `tenant_id`, migration
+# 014) e o dict em memória vira apenas o read-model operacional do
+# router. Mudanças de status são espelhadas na linha do banco.
+
+def _persist_ocorrencia_db(ocorrencia: dict) -> None:
+    try:
+        from database import get_session_local
+        from models import Ocorrencia as OcorrenciaModel
+        db = get_session_local()()
+        try:
+            entrega_id = None
+            try:
+                entrega_id = int(ocorrencia.get("pedido_id"))
+            except (TypeError, ValueError):
+                entrega_id = None
+            row = OcorrenciaModel(
+                entrega_id=entrega_id,
+                tenant_id=ocorrencia.get("tenant_id"),
+                tipo=ocorrencia.get("tipo"),
+                titulo=ocorrencia.get("titulo"),
+                descricao=ocorrencia.get("descricao"),
+                prioridade=ocorrencia.get("prioridade"),
+                status=ocorrencia.get("status"),
+                data_ocorrencia=ocorrencia.get("data_ocorrencia"),
+                criado_em=ocorrencia.get("criado_em"),
+                atualizado_em=ocorrencia.get("atualizado_em"),
+            )
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            ocorrencia["db_id"] = row.id
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao persistir ocorrência no banco: {e}")
+
+
+def _sync_ocorrencia_db(ocorrencia: dict) -> None:
+    db_id = ocorrencia.get("db_id")
+    if not db_id:
+        return
+    try:
+        from database import get_session_local
+        from models import Ocorrencia as OcorrenciaModel
+        db = get_session_local()()
+        try:
+            row = db.query(OcorrenciaModel).filter(
+                OcorrenciaModel.id == db_id,
+                OcorrenciaModel.tenant_id == ocorrencia.get("tenant_id"),
+            ).first()
+            if row:
+                row.status = ocorrencia.get("status")
+                row.prioridade = ocorrencia.get("prioridade")
+                row.atualizado_em = ocorrencia.get("atualizado_em")
+                db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"Erro ao sincronizar ocorrência no banco: {e}")
+
+
 def gerar_numero_ocorrencia() -> str:
     global ocorrencia_counter
     ocorrencia_counter += 1
@@ -105,6 +177,7 @@ def gerar_numero_ocorrencia() -> str:
 
 @router.get("")
 async def listar_ocorrencias(
+    request: Request,
     status: Optional[StatusOcorrencia] = None,
     tipo: Optional[TipoOcorrencia] = None,
     prioridade: Optional[PrioridadeOcorrencia] = None,
@@ -117,8 +190,9 @@ async def listar_ocorrencias(
 ):
     """Lista ocorrências com filtros"""
     try:
-        ocorrencias = list(ocorrencias_db.values())
-        
+        tenant_id = get_current_tenant_id(request)
+        ocorrencias = [o for o in ocorrencias_db.values() if o.get("tenant_id") == tenant_id]
+
         # Filtros
         if status:
             ocorrencias = [o for o in ocorrencias if o["status"] == status.value]
@@ -164,12 +238,14 @@ async def listar_ocorrencias(
 
 
 @router.get("/abertas")
-async def listar_ocorrencias_abertas():
+async def listar_ocorrencias_abertas(request: Request):
     """Lista ocorrências abertas (não resolvidas)"""
     try:
+        tenant_id = get_current_tenant_id(request)
         ocorrencias = [
             o for o in ocorrencias_db.values()
             if o["status"] in [StatusOcorrencia.ABERTA.value, StatusOcorrencia.EM_ANALISE.value]
+            and o.get("tenant_id") == tenant_id
         ]
         
         return {
@@ -185,14 +261,16 @@ async def listar_ocorrencias_abertas():
 
 @router.get("/estatisticas")
 async def estatisticas_ocorrencias(
+    request: Request,
     periodo_dias: int = Query(30, ge=1, le=365)
 ):
     """Estatísticas de ocorrências"""
     try:
         data_limite = datetime.utcnow() - timedelta(days=periodo_dias)
+        tenant_id = get_current_tenant_id(request)
         ocorrencias = [
             o for o in ocorrencias_db.values()
-            if o["criado_em"] >= data_limite
+            if o["criado_em"] >= data_limite and o.get("tenant_id") == tenant_id
         ]
         
         total = len(ocorrencias)
@@ -240,15 +318,14 @@ async def estatisticas_ocorrencias(
 
 
 @router.get("/{ocorrencia_id}")
-async def obter_ocorrencia(ocorrencia_id: str):
+async def obter_ocorrencia(ocorrencia_id: str, request: Request):
     """Obtém detalhes de uma ocorrência"""
     try:
-        if ocorrencia_id not in ocorrencias_db:
-            raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
-        
+        ocorrencia = _ocorrencia_do_tenant(ocorrencia_id, get_current_tenant_id(request))
+
         return {
             "success": True,
-            "data": ocorrencias_db[ocorrencia_id]
+            "data": ocorrencia
         }
         
     except HTTPException:
@@ -259,14 +336,16 @@ async def obter_ocorrencia(ocorrencia_id: str):
 
 
 @router.post("")
-async def criar_ocorrencia(request: CriarOcorrenciaRequest):
+async def criar_ocorrencia(request: CriarOcorrenciaRequest, http_request: Request):
     """Cria uma nova ocorrência"""
     try:
+        tenant_id = get_current_tenant_id(http_request)
         ocorrencia_id = str(uuid.uuid4())
         numero = gerar_numero_ocorrencia()
         now = datetime.utcnow()
         
         ocorrencia = {
+            "tenant_id": tenant_id,
             "id": ocorrencia_id,
             "numero": numero,
             "pedido_id": request.pedido_id,
@@ -295,6 +374,7 @@ async def criar_ocorrencia(request: CriarOcorrenciaRequest):
         }
         
         ocorrencias_db[ocorrencia_id] = ocorrencia
+        _persist_ocorrencia_db(ocorrencia)
         
         logger.info(f"Ocorrência criada: {numero}")
         
@@ -312,14 +392,12 @@ async def criar_ocorrencia(request: CriarOcorrenciaRequest):
 @router.put("/{ocorrencia_id}")
 async def atualizar_ocorrencia(
     ocorrencia_id: str,
-    request: AtualizarOcorrenciaRequest
+    request: AtualizarOcorrenciaRequest,
+    http_request: Request
 ):
     """Atualiza uma ocorrência"""
     try:
-        if ocorrencia_id not in ocorrencias_db:
-            raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
-        
-        ocorrencia = ocorrencias_db[ocorrencia_id]
+        ocorrencia = _ocorrencia_do_tenant(ocorrencia_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         update_data = request.dict(exclude_unset=True)
@@ -339,6 +417,8 @@ async def atualizar_ocorrencia(
                 "descricao": f"Status alterado para {request.status.value}"
             })
         
+        _sync_ocorrencia_db(ocorrencia)
+        
         return {
             "success": True,
             "message": "Ocorrência atualizada",
@@ -355,14 +435,12 @@ async def atualizar_ocorrencia(
 @router.post("/{ocorrencia_id}/comentarios")
 async def adicionar_comentario(
     ocorrencia_id: str,
-    request: AdicionarComentarioRequest
+    request: AdicionarComentarioRequest,
+    http_request: Request
 ):
     """Adiciona um comentário à ocorrência"""
     try:
-        if ocorrencia_id not in ocorrencias_db:
-            raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
-        
-        ocorrencia = ocorrencias_db[ocorrencia_id]
+        ocorrencia = _ocorrencia_do_tenant(ocorrencia_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         comentario = {
@@ -390,15 +468,13 @@ async def adicionar_comentario(
 
 @router.post("/{ocorrencia_id}/resolver")
 async def resolver_ocorrencia(
+    http_request: Request,
     ocorrencia_id: str,
     resolucao: str = Body(..., min_length=10, embed=True)
 ):
     """Marca ocorrência como resolvida"""
     try:
-        if ocorrencia_id not in ocorrencias_db:
-            raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
-        
-        ocorrencia = ocorrencias_db[ocorrencia_id]
+        ocorrencia = _ocorrencia_do_tenant(ocorrencia_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         ocorrencia["status"] = StatusOcorrencia.RESOLVIDA.value
@@ -412,6 +488,8 @@ async def resolver_ocorrencia(
         })
         
         logger.info(f"Ocorrência resolvida: {ocorrencia['numero']}")
+        
+        _sync_ocorrencia_db(ocorrencia)
         
         return {
             "success": True,
@@ -428,16 +506,14 @@ async def resolver_ocorrencia(
 
 @router.patch("/{ocorrencia_id}/status")
 async def atualizar_status_ocorrencia(
+    http_request: Request,
     ocorrencia_id: str,
     status: StatusOcorrencia,
     observacao: Optional[str] = None
 ):
     """Atualiza status da ocorrência"""
     try:
-        if ocorrencia_id not in ocorrencias_db:
-            raise HTTPException(status_code=404, detail="Ocorrência não encontrada")
-        
-        ocorrencia = ocorrencias_db[ocorrencia_id]
+        ocorrencia = _ocorrencia_do_tenant(ocorrencia_id, get_current_tenant_id(http_request))
         now = datetime.utcnow()
         
         ocorrencia["status"] = status.value
@@ -450,6 +526,8 @@ async def atualizar_status_ocorrencia(
         
         if status == StatusOcorrencia.RESOLVIDA:
             ocorrencia["resolvida_em"] = now
+        
+        _sync_ocorrencia_db(ocorrencia)
         
         return {
             "success": True,

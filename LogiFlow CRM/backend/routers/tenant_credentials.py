@@ -172,6 +172,8 @@ async def listar_credenciais(
             "credentials": credentials
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Erro ao listar credenciais: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -229,6 +231,8 @@ async def criar_credencial(
         
     except HTTPException:
         raise
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Erro ao criar credencial: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -274,6 +278,8 @@ async def atualizar_credencial(
             "message": "Credencial atualizada com sucesso"
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Erro ao atualizar credencial: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -307,6 +313,8 @@ async def deletar_credencial(
             "message": "Credencial removida com sucesso"
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Erro ao deletar credencial: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -355,6 +363,8 @@ async def validar_credencial(
             }
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Erro ao validar credencial: {e}")
         return {
@@ -425,6 +435,8 @@ async def obter_credenciais_descriptografadas(
             "warning": "⚠️ Esta operação foi auditada"
         }
         
+    except HTTPException:
+        raise
     except HTTPException:
         raise
     except Exception as e:

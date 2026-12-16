@@ -181,9 +181,13 @@ const usage = ref({
 
 const planName = computed(() => {
   const names = {
-    'starter': 'Starter',
-    'professional': 'Professional',
-    'enterprise': 'Enterprise'
+    'mei': 'MEI',
+    'pequena': 'Pequena',
+    'pro': 'Pro',
+    'frota': 'Frota',
+    'starter': 'MEI',
+    'professional': 'Pro',
+    'enterprise': 'Frota'
   }
   return names[usage.value.plan] || usage.value.plan
 })

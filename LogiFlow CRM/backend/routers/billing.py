@@ -32,7 +32,7 @@ mp_service = MercadoPagoService(MP_ACCESS_TOKEN) if MP_ACCESS_TOKEN else None
 
 class CheckoutRequest(BaseModel):
     lead_id: int
-    plan: str  # starter, professional, enterprise
+    plan: str  # mei, pequena, pro, frota
     payment_method: str  # credit_card, pix, boleto
     card_token: Optional[str] = None  # Token do cartão (se credit_card)
 
@@ -182,9 +182,12 @@ async def create_pix_checkout(
 @router.get("/subscriptions/{tenant_id}")
 async def get_tenant_subscription(
     tenant_id: int,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    """Obter assinatura ativa de um tenant"""
+    """Obter assinatura ativa de um tenant (somente o próprio tenant)"""
+    if getattr(request.state, "tenant_id", None) != tenant_id:
+        raise HTTPException(403, "Acesso a outro tenant não permitido")
     subscription = db.query(Subscription).filter(
         Subscription.tenant_id == tenant_id,
         Subscription.status.in_(["active", "trial"])
@@ -209,11 +212,12 @@ async def get_tenant_subscription(
 @router.post("/subscriptions/{subscription_id}/cancel")
 async def cancel_subscription(
     subscription_id: int,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    """Cancelar assinatura"""
+    """Cancelar assinatura (somente do próprio tenant)"""
     subscription = db.query(Subscription).filter(Subscription.id == subscription_id).first()
-    if not subscription:
+    if not subscription or subscription.tenant_id != getattr(request.state, "tenant_id", None):
         raise HTTPException(404, "Assinatura não encontrada")
     
     # Cancelar no Mercado Pago
@@ -244,11 +248,12 @@ async def cancel_subscription(
 async def upgrade_subscription(
     subscription_id: int,
     new_plan: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    """Fazer upgrade de plano"""
+    """Fazer upgrade de plano (somente do próprio tenant)"""
     subscription = db.query(Subscription).filter(Subscription.id == subscription_id).first()
-    if not subscription:
+    if not subscription or subscription.tenant_id != getattr(request.state, "tenant_id", None):
         raise HTTPException(404, "Assinatura não encontrada")
     
     # Obter configuração do novo plano
@@ -283,138 +288,121 @@ async def upgrade_subscription(
 
 async def process_approved_payment(payment_data: dict, db: Session):
     """
-    Processa pagamento aprovado em background
-    
-    Fluxo:
-    1. Buscar lead pelo external_reference
-    2. Criar subscription no DB
-    3. Provisionar tenant
-    4. Gerar credenciais
-    5. Enviar emails (confirmação + credenciais)
+    Processa pagamento aprovado (provider-neutro).
+
+    Fluxo corrigido na Sprint 0:
+    1. Buscar lead pelo external_reference (lead_<id>)
+    2. Idempotência: lead já convertido -> não provisiona de novo
+    3. Provisionar tenant + subscription via TenantProvisioningService
+       (a subscription nasce vinculada ao tenant; nada de subscription órfã)
+    4. Vincular IDs do gateway na subscription e enviar e-mails
     """
     try:
         logger.info(f"💳 Processando pagamento aprovado: {payment_data.get('id')}")
-        
-        external_ref = payment_data.get("external_reference", "")
-        metadata = payment_data.get("metadata", {})
-        plan_id = metadata.get("plan", "starter")
-        
-        # Buscar lead
-        if external_ref.startswith("lead_"):
-            lead_id = int(external_ref.split("_")[1])
-            lead = db.query(Lead).filter(Lead.id == lead_id).first()
-            
-            if not lead:
-                logger.error(f"❌ Lead {lead_id} não encontrado")
-                return
-            
-            if lead.tenant_id:
-                logger.warning(f"⚠️  Lead {lead_id} já tem tenant associado: {lead.tenant_id}")
-                return
-            
-            logger.info(f"📋 Lead encontrado: {lead.name} ({lead.email})")
-            
-            # Criar subscription
-            plan_config = get_plan_config(plan_id)
-            
-            subscription = Subscription(
-                gateway=PaymentGateway.MERCADOPAGO.value,
-                gateway_subscription_id=payment_data.get("id"),
-                gateway_customer_id=payment_data.get("payer", {}).get("id"),
-                plan=plan_id,
-                amount=payment_data["transaction_amount"],
-                status=SubscriptionStatus.ACTIVE.value,
-                current_period_start=datetime.utcnow(),
-                current_period_end=datetime.utcnow() + timedelta(days=30),
-                created_at=datetime.utcnow()
+
+        external_ref = payment_data.get("external_reference", "") or ""
+        metadata = payment_data.get("metadata", {}) or {}
+        plan_id = metadata.get("plan", "mei")
+
+        if not external_ref.startswith("lead_"):
+            logger.error(f"❌ external_reference inesperado: {external_ref!r}")
+            return
+
+        lead_id = int(external_ref.split("_")[1])
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+
+        if not lead:
+            logger.error(f"❌ Lead {lead_id} não encontrado")
+            return
+
+        if lead.tenant_id:
+            logger.warning(
+                f"⚠️  Webhook duplicado: lead {lead_id} já provisionado "
+                f"(tenant {lead.tenant_id}); ignorando sem duplicar."
             )
-            
-            db.add(subscription)
-            db.commit()
-            db.refresh(subscription)
-            
-            logger.success(f"✅ Subscription criada: ID {subscription.id}")
-            
-            # Provisionar tenant
-            logger.info("🚀 Iniciando provisionamento de tenant...")
-            
-            tenant = await provision_tenant_from_payment(
-                company_name=lead.company or lead.name,
+            return
+
+        plan_config = get_plan_config(plan_id)
+
+        result = provision_tenant_from_payment(
+            company_name=lead.company or lead.name,
+            contact_name=lead.name,
+            contact_email=lead.email,
+            contact_phone=lead.phone or "",
+            plan=plan_id,
+            amount=payment_data["transaction_amount"],
+            gateway_data={
+                "gateway": "mercadopago",
+                "customer_id": (payment_data.get("payer", {}) or {}).get("id"),
+                "subscription_id": payment_data.get("id"),
+                "payment_id": payment_data.get("id"),
+            },
+            lead_id=lead_id,
+        )
+
+        if not result or not result.get("success"):
+            logger.error("❌ Falha ao provisionar tenant")
+            return
+
+        tenant_info = result["tenant"]
+        tenant_id = tenant_info["id"]
+        logger.success(f"✅ Tenant provisionado: {tenant_info['subdomain']}")
+
+        # Vincular IDs do gateway na subscription criada pelo provisioning
+        subscription = (
+            db.query(Subscription)
+            .filter(Subscription.tenant_id == tenant_id)
+            .order_by(Subscription.id.desc())
+            .first()
+        )
+        if subscription:
+            subscription.gateway_subscription_id = str(payment_data.get("id"))
+            payer_id = (payment_data.get("payer", {}) or {}).get("id")
+            if payer_id:
+                subscription.gateway_customer_id = str(payer_id)
+            subscription.amount = payment_data["transaction_amount"]
+
+        lead.tenant_id = tenant_id
+        lead.status = StatusLead.CONVERTIDO.value
+        db.commit()
+
+        import secrets
+        import string
+        temp_password = "".join(
+            secrets.choice(string.ascii_letters + string.digits + "!@#$%")
+            for _ in range(12)
+        )
+
+        try:
+            send_payment_confirmation(
                 contact_name=lead.name,
                 contact_email=lead.email,
-                contact_phone=lead.phone or "",
-                plan=plan_id,
+                plan=plan_config["name"],
                 amount=payment_data["transaction_amount"],
-                gateway_data={
-                    "gateway": "mercadopago",
-                    "customer_id": payment_data.get("payer", {}).get("id"),
-                    "subscription_id": payment_data.get("id"),
-                    "payment_id": payment_data.get("id")
-                },
-                lead_id=lead_id
+                payment_method=payment_data.get("payment_method_id", "N/A"),
             )
-            
-            if not tenant:
-                logger.error("❌ Falha ao provisionar tenant")
-                subscription.status = SubscriptionStatus.INCOMPLETE.value
-                db.commit()
-                return
-            
-            logger.success(f"✅ Tenant provisionado: {tenant.subdomain}")
-            
-            # Atualizar subscription e lead
-            subscription.tenant_id = tenant.id
-            lead.tenant_id = tenant.id
-            lead.status = StatusLead.CONVERTIDO.value
-            db.commit()
-            
-            # Gerar senha temporária para admin
-            import secrets
-            import string
-            temp_password = ''.join(
-                secrets.choice(string.ascii_letters + string.digits + "!@#$%") 
-                for _ in range(12)
+        except Exception as e:
+            logger.error(f"❌ Erro ao enviar confirmação de pagamento: {str(e)}")
+
+        try:
+            send_welcome_email(
+                tenant_id=tenant_id,
+                company_name=tenant_info["company_name"],
+                contact_name=lead.name,
+                contact_email=lead.email,
+                subdomain=tenant_info["subdomain"],
+                plan=plan_id,
+                admin_email=lead.email,
+                admin_password=temp_password,
             )
-            
-            admin_email = lead.email
-            
-            # Enviar email de confirmação de pagamento
-            try:
-                send_payment_confirmation(
-                    contact_name=lead.name,
-                    contact_email=lead.email,
-                    plan=plan_config["name"],
-                    amount=payment_data["transaction_amount"],
-                    payment_method=payment_data.get("payment_method_id", "N/A")
-                )
-                logger.success("✅ Email de confirmação de pagamento enviado")
-            except Exception as e:
-                logger.error(f"❌ Erro ao enviar confirmação de pagamento: {str(e)}")
-            
-            # Enviar email de boas-vindas com credenciais
-            try:
-                send_welcome_email(
-                    tenant_id=tenant.id,
-                    company_name=tenant.company_name,
-                    contact_name=lead.name,
-                    contact_email=lead.email,
-                    subdomain=tenant.subdomain,
-                    plan=plan_id,
-                    admin_email=admin_email,
-                    admin_password=temp_password
-                )
-                logger.success("✅ Email de boas-vindas com credenciais enviado")
-            except Exception as e:
-                logger.error(f"❌ Erro ao enviar email de boas-vindas: {str(e)}")
-            
-            logger.success(f"🎉 Provisionamento completo para {lead.email}!")
-            
+        except Exception as e:
+            logger.error(f"❌ Erro ao enviar email de boas-vindas: {str(e)}")
+
+        logger.success(f"🎉 Provisionamento completo para {lead.email}!")
+
     except Exception as e:
         logger.error(f"❌ Erro ao processar pagamento aprovado: {str(e)}")
         logger.exception(e)
-        
-        # Marcar para retry
-        # TODO: Implementar sistema de retry
 
 
 @router.post("/webhooks/mercadopago")

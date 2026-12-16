@@ -497,62 +497,87 @@ class MercadoPagoService:
 # ========================================
 
 LOGIFLOW_PLANS = {
-    "starter": {
-        "name": "Plano Starter",
-        "description": "LogiFlow CRM - Plano Starter (até 5 usuários)",
-        "amount": 299.00,
-        "max_users": 5,
-        "max_vehicles": 10,
-        "max_orders_per_month": 500,
+    "mei": {
+        "name": "Plano MEI",
+        "description": "LogiFlow - Plano MEI (entrada: entregador/vendedor)",
+        "amount": 79.90,
+        "max_users": 3,
+        "max_vehicles": 5,
+        "max_orders_per_month": 300,
         "features": [
-            "Até 5 usuários",
-            "Até 10 veículos",
-            "500 pedidos/mês",
-            "Gestão de pedidos",
+            "Até 3 usuários",
+            "Até 5 veículos",
+            "300 pedidos/mês",
+            "Gestão de pedidos e entregas",
             "App do motorista",
+            "Link de rastreio para o cliente final",
+            "WhatsApp básico",
             "Suporte por email"
         ]
     },
-    "professional": {
-        "name": "Plano Professional",
-        "description": "LogiFlow CRM - Plano Professional (até 15 usuários)",
-        "amount": 599.00,
-        "max_users": 15,
-        "max_vehicles": 30,
-        "max_orders_per_month": -1,  # ilimitado
+    "pequena": {
+        "name": "Plano Pequena",
+        "description": "LogiFlow - Plano Pequena (pequenas transportadoras)",
+        "amount": 199.90,
+        "max_users": 10,
+        "max_vehicles": 20,
+        "max_orders_per_month": 1500,
         "features": [
-            "Até 15 usuários",
-            "Até 30 veículos",
-            "Pedidos ilimitados",
-            "Todas as funcionalidades",
-            "Emissão de CT-e/MDF-e",
-            "Rastreamento GPS",
-            "WhatsApp integrado",
-            "Suporte prioritário"
+            "Tudo do MEI +",
+            "Até 10 usuários",
+            "Até 20 veículos",
+            "1.500 pedidos/mês",
+            "Frota básica",
+            "Cotações e Melhor Envio",
+            "Financeiro simples",
+            "Portal do cliente"
         ]
     },
-    "enterprise": {
-        "name": "Plano Enterprise",
-        "description": "LogiFlow CRM - Plano Enterprise (usuários ilimitados)",
-        "amount": 1499.00,
+    "pro": {
+        "name": "Plano Pro",
+        "description": "LogiFlow - Plano Pro (fiscal e GPS)",
+        "amount": 399.90,
+        "max_users": 25,
+        "max_vehicles": 60,
+        "max_orders_per_month": 5000,
+        "features": [
+            "Tudo do Pequena +",
+            "Até 25 usuários",
+            "Até 60 veículos",
+            "5.000 pedidos/mês",
+            "Fiscal CT-e/MDF-e (Focus NFe, chave do cliente)",
+            "GPS em tempo real",
+            "WhatsApp completo"
+        ]
+    },
+    "frota": {
+        "name": "Plano Frota",
+        "description": "LogiFlow - Plano Frota (topo: limites máximos)",
+        "amount": 599.90,
         "max_users": -1,  # ilimitado
         "max_vehicles": -1,  # ilimitado
         "max_orders_per_month": -1,  # ilimitado
         "features": [
+            "Tudo do Pro +",
             "Usuários ilimitados",
             "Veículos ilimitados",
             "Pedidos ilimitados",
-            "Todas as funcionalidades",
-            "API personalizada",
-            "Integrações customizadas",
-            "Gerente de conta dedicado",
-            "Suporte 24/7 prioritário",
-            "Treinamento presencial"
+            "Frota completa",
+            "Suporte prioritário"
         ]
     }
 }
 
+# Aliases legados -> escada atual (tenants antigos seguem provisionando)
+LEGACY_PLAN_ALIASES = {
+    "starter": "mei",
+    "professional": "pro",
+    "enterprise": "frota",
+}
+
 
 def get_plan_config(plan_name: str) -> Dict:
-    """Retorna configuração de um plano"""
-    return LOGIFLOW_PLANS.get(plan_name.lower(), LOGIFLOW_PLANS["starter"])
+    """Retorna configuração de um plano (aceita nomes legados)."""
+    key = (plan_name or "mei").lower()
+    key = LEGACY_PLAN_ALIASES.get(key, key)
+    return LOGIFLOW_PLANS.get(key, LOGIFLOW_PLANS["mei"])
